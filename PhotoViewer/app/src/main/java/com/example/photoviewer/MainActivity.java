@@ -71,8 +71,7 @@ public class MainActivity extends AppCompatActivity {
     SharedPreferences viewerPreferences;
 
 
-    String site_url =
-            "https://dbrwogud46.pythonanywhere.com";
+    private static final String site_url = BuildConfig.PHOTO_BLOG_URL;
 
     JSONObject post_json;
     String imageUrl = null;
@@ -140,6 +139,8 @@ public class MainActivity extends AppCompatActivity {
         searchInput = findViewById(R.id.edit_search);
         viewModeButton = findViewById(R.id.btn_view_mode);
         themeButton = findViewById(R.id.btn_theme);
+        findViewById(R.id.btn_return_capture).setOnClickListener(view ->
+                startActivity(new android.content.Intent(this, ReturnCaptureActivity.class)));
         imageDiskCache = new ImageDiskCache(this);
 
         gridMode = viewerPreferences.getBoolean(
@@ -389,17 +390,11 @@ public class MainActivity extends AppCompatActivity {
                 String apiUrl = urls[0];
 
                 // 강의자료의 Socket 요청 메시지 형식을 재현하기 위한 헤더이다.
-                String token =
-                        "";
 
                 URL urlAPI = new URL(apiUrl);
                 HttpURLConnection conn =
                         (HttpURLConnection) urlAPI.openConnection();
 
-                conn.setRequestProperty(
-                        "Authorization",
-                        "Token " + token
-                );
                 conn.setRequestMethod("GET");
                 conn.setConnectTimeout(3000);
                 conn.setReadTimeout(3000);

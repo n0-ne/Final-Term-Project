@@ -1,5 +1,6 @@
 # Python
 .venv/
+.edge-runtime/
 **/__pycache__/
 *.py[cod]
 PhotoBlogServer/.venv/
@@ -8,6 +9,7 @@ PhotoBlogServer/.coverage
 PhotoBlogServer/htmlcov/
 PhotoBlogServer/staticfiles/
 PhotoBlogServer/media/images/20*/
+PhotoBlogServer/media/returns/
 PhotoBlogServer/.env
 
 # Android Studio

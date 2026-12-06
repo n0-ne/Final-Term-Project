@@ -1,0 +1,21 @@
+{% extends 'blog/base.html' %}
+{% block content %}
+<h1><a href="{% url 'inspection_results' %}">반납 검수 결과</a></h1>
+{% if inspection %}
+    <p>대여 번호 <strong>{{ inspection.loan.number }}</strong> / 검수 ID <strong>{{ inspection.pk }}</strong></p>
+    <p>{{ inspection.get_status_display }} · VR 헤드셋은 관리자 확인</p>
+    <ul>
+        {% for item, count in counts %}<li>{{ item }} {{ count }}개</li>{% endfor %}
+    </ul>
+    <img src="{{ inspection.result_image.url }}" alt="검수 {{ inspection.pk }}의 YOLO 검출 이미지" class="img-responsive">
+    <p><a href="{% url 'return-inspection-original' inspection.pk %}">반납 원본 사진</a></p>
+{% else %}
+    <ul>
+        {% for result in results %}
+            <li><a href="{% url 'inspection_result_detail' result.pk %}">대여 {{ result.loan.number }} / 검수 ID {{ result.pk }}</a></li>
+        {% empty %}
+            <li>분석을 마친 검수 건이 없습니다.</li>
+        {% endfor %}
+    </ul>
+{% endif %}
+{% endblock %}

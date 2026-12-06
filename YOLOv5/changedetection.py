@@ -7,22 +7,18 @@ from datetime import datetime
 
 class ChangeDetection:
     result_prev = []
-    HOST = 'https://dbrwogud46.pythonanywhere.com'
-    username = 'admin'
-    password = 'password'
-    token = ''
+    HOST = os.environ.get("PHOTOBLOG_URL", "http://127.0.0.1:8000").rstrip("/")
     title = ''
     text = ''
 
     def __init__(self, names):
         self.result_prev = [0 for i in range(len(names))]
         res = requests.post(self.HOST + '/api-token-auth/', {
-            'username': self.username,
-            'password': self.password,
+            'username': os.environ['PHOTOBLOG_USERNAME'],
+            'password': os.environ['PHOTOBLOG_PASSWORD'],
         })
         res.raise_for_status()
         self.token = res.json()['token']  # 토큰 저장
-        print(self.token)
 
     def add(self, names, detected_current, save_dir, image):
         self.title = ''
@@ -69,7 +65,7 @@ class ChangeDetection:
 
         # 인증이 필요한 요청에 아래의 headers를 붙임
         headers = {
-            'Authorization': 'JWT ' + self.token,
+            'Authorization': 'Token ' + self.token,
             'Accept': 'application/json'
         }
 

@@ -21,6 +21,16 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.PhotoViewer">
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.returnphotos"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/return_photo_paths" />
+        </provider>
+        <activity android:name=".ReturnCaptureActivity" android:exported="false" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

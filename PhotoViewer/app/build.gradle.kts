@@ -2,6 +2,9 @@ plugins {
     alias(libs.plugins.android.application)
 }
 
+val photoBlogUrl = providers.gradleProperty("photoBlogUrl")
+    .orElse("http://10.0.2.2:8000")
+
 android {
     namespace = "com.example.photoviewer"
     compileSdk {
@@ -14,8 +17,14 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "1.0"
+        val url = photoBlogUrl.get().trimEnd('/').replace("\\", "\\\\").replace("\"", "\\\"")
+        buildConfigField("String", "PHOTO_BLOG_URL", "\"$url\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    buildFeatures {
+        buildConfig = true
     }
 
     buildTypes {
