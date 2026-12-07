@@ -91,6 +91,7 @@ class ReturnInspection(models.Model):
     )
     result_image = models.ImageField(upload_to='returns/results/%Y/%m/%d/', blank=True)
     detections = models.JSONField(default=list, blank=True)
+    review_note = models.TextField('검수 메모', blank=True)
 
     @property
     def detection_counts(self):

@@ -1,86 +1,15 @@
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
-from django.shortcuts import render, get_object_or_404, redirect
-from django.utils import timezone
-from django.http import FileResponse, HttpResponseForbidden
-from django.views.decorators.http import require_POST
-from .models import Post, ReturnInspection
-from .forms import PostForm
+from django.http import FileResponse
+from django.shortcuts import get_object_or_404, render
 from rest_framework import mixins, status, viewsets
-from rest_framework.authentication import BasicAuthentication, SessionAuthentication, TokenAuthentication
+from rest_framework.authentication import SessionAuthentication, TokenAuthentication
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAdminUser, IsAuthenticated
 from rest_framework.response import Response
-from .serializers import InspectionResultSerializer, PostSerializer, ReturnInspectionSerializer
 
-def post_list(request):
-    posts = Post.objects.filter(
-        published_date__lte=timezone.now()
-    ).order_by('published_date')
-    return render(request, 'blog/post_list.html', {'posts': posts})
-
-def post_detail(request, pk):
-    post = get_object_or_404(Post, pk=pk)
-    return render(request, 'blog/post_detail.html', {'post': post})
-
-@require_POST
-def post_acknowledge(request, pk):
-    if not request.user.is_authenticated:
-        return HttpResponseForbidden(
-            "로그인 사용자만 게시물을 확인할 수 있습니다."
-        )
-
-    post = get_object_or_404(Post, pk=pk)
-    post.acknowledge(request.user)
-
-    return redirect(
-        'post_detail',
-        pk=post.pk,
-    )
-
-def post_new(request):
-    if request.method == "POST":
-        form = PostForm(request.POST)
-        if form.is_valid():
-            post = form.save(commit=False)
-            post.author = request.user
-            post.published_date = timezone.now()
-            post.save()
-            return redirect('post_detail', pk=post.pk)
-    else:
-        form = PostForm()
-    return render(request, 'blog/post_edit.html', {'form': form})
-
-def post_edit(request, pk):
-    post = get_object_or_404(Post, pk=pk)
-    if request.method == "POST":
-        form = PostForm(request.POST, instance=post)
-        if form.is_valid():
-            post = form.save(commit=False)
-            post.author = request.user
-            post.published_date = timezone.now()
-            post.save()
-            return redirect('post_detail', pk=post.pk)
-    else:
-        form = PostForm(instance=post)
-    return render(request, 'blog/post_edit.html', {'form': form})
-
-def js_test(request):
-    return render(request, 'blog/js_test.html', {})
-
-class IntruderImage(viewsets.ModelViewSet):
-    queryset = Post.objects.all()
-    serializer_class = PostSerializer
-    authentication_classes = (SessionAuthentication, BasicAuthentication, TokenAuthentication)
-
-    def get_queryset(self):
-        queryset = super().get_queryset()
-        query = self.request.query_params.get('q', '').strip()
-
-        if query:
-            queryset = queryset.filter(title__icontains=query)
-
-        return queryset.order_by('-published_date', '-created_date')
+from .models import ReturnInspection
+from .serializers import InspectionResultSerializer, ReturnInspectionSerializer
 
 
 def visible_inspections(user):
@@ -92,7 +21,7 @@ def visible_inspections(user):
 
 @login_required(login_url='rest_framework:login')
 def inspection_results(request, pk=None):
-    results = visible_inspections(request.user).filter(status=ReturnInspection.Status.ANALYZED)
+    results = visible_inspections(request.user)
     if pk is None:
         return render(request, 'blog/inspection_results.html', {'results': results})
     inspection = get_object_or_404(results, pk=pk)

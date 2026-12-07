@@ -14,6 +14,15 @@ final class PhotoPreview {
     private PhotoPreview() {
     }
 
+    static String supportedMimeType(File photo) {
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inJustDecodeBounds = true;
+        BitmapFactory.decodeFile(photo.getPath(), options);
+        String mimeType = options.outMimeType;
+        return "image/jpeg".equals(mimeType) || "image/png".equals(mimeType)
+                || "image/webp".equals(mimeType) ? mimeType : null;
+    }
+
     static Bitmap decode(File photo) throws IOException {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             return ImageDecoder.decodeBitmap(ImageDecoder.createSource(photo), (decoder, info, source) -> {

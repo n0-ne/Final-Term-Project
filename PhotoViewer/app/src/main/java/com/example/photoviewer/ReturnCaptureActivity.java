@@ -1,6 +1,8 @@
 package com.example.photoviewer;
 
 import android.content.ActivityNotFoundException;
+import android.content.Context;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Bundle;
@@ -16,13 +18,16 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.FileProvider;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.lifecycle.MutableLiveData;
 import androidx.lifecycle.ViewModel;
 import androidx.lifecycle.ViewModelProvider;
 
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -34,26 +39,39 @@ public class ReturnCaptureActivity extends AppCompatActivity {
     private EditText loanNumber;
     private ImageView preview;
     private Button takePhoto;
+    private Button pickPhoto;
     private Button upload;
     private TextView status;
     private CaptureState state;
+    private File previewedPhoto;
 
     private final ActivityResultLauncher<Uri> camera = registerForActivityResult(
             new ActivityResultContracts.TakePicture(), this::onPhotoTaken);
+    private final ActivityResultLauncher<String> picker = registerForActivityResult(
+            new ActivityResultContracts.GetContent(), uri -> {
+                if (uri != null) {
+                    state.importPhoto(uri, getApplicationContext());
+                }
+            });
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_return_capture);
-        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.return_capture_screen), (view, insets) -> {
+        View root = findViewById(R.id.return_capture_screen);
+        ViewCompat.setOnApplyWindowInsetsListener(root, (view, insets) -> {
             Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
             view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
             return insets;
         });
+        int nightMode = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        WindowCompat.getInsetsController(getWindow(), root)
+                .setAppearanceLightStatusBars(nightMode != Configuration.UI_MODE_NIGHT_YES);
 
         loanNumber = findViewById(R.id.return_loan_number);
         preview = findViewById(R.id.return_photo_preview);
         takePhoto = findViewById(R.id.return_take_photo);
+        pickPhoto = findViewById(R.id.return_pick_photo);
         upload = findViewById(R.id.return_submit_photo);
         status = findViewById(R.id.return_upload_status);
         state = new ViewModelProvider(this).get(CaptureState.class);
@@ -65,9 +83,20 @@ public class ReturnCaptureActivity extends AppCompatActivity {
                 state.progress.setValue(new UploadProgress(false, true, receipt));
             }
         }
-        state.progress.observe(this, this::renderProgress);
-        showPreview();
+        state.progress.observe(this, progress -> {
+            if (previewedPhoto != state.photo) {
+                showPreview();
+            }
+            renderProgress(progress);
+        });
         takePhoto.setOnClickListener(view -> launchCamera());
+        pickPhoto.setOnClickListener(view -> {
+            try {
+                picker.launch("image/*");
+            } catch (ActivityNotFoundException error) {
+                status.setText(R.string.return_photo_pick_error);
+            }
+        });
         upload.setOnClickListener(view -> confirmUpload());
     }
 
@@ -120,27 +149,20 @@ public class ReturnCaptureActivity extends AppCompatActivity {
         deletePhoto(state.photo);
         state.photo = captured;
         state.progress.setValue(new UploadProgress(false, false, ""));
-        showPreview();
     }
 
     private void showPreview() {
+        previewedPhoto = state.photo;
         Bitmap thumbnail = null;
         try {
             if (state.photo != null && state.photo.isFile()) {
                 thumbnail = PhotoPreview.decode(state.photo);
             }
         } catch (IOException ignored) {
-            // The user can retake the photo if it cannot be decoded.
+            // The progress view prompts the user to select or take another photo.
         }
         preview.setImageBitmap(thumbnail);
         preview.setVisibility(thumbnail == null ? View.GONE : View.VISIBLE);
-        UploadProgress progress = state.progress.getValue();
-        if (progress != null) {
-            renderProgress(progress);
-        }
-        if (thumbnail == null && state.photo != null) {
-            status.setText(R.string.return_photo_error);
-        }
     }
 
     private void confirmUpload() {
@@ -163,8 +185,13 @@ public class ReturnCaptureActivity extends AppCompatActivity {
     private void renderProgress(UploadProgress progress) {
         loanNumber.setEnabled(!progress.running && !progress.finished);
         takePhoto.setEnabled(!progress.running);
+        pickPhoto.setEnabled(!progress.running);
         upload.setEnabled(!progress.running && !progress.finished && preview.getDrawable() != null);
-        status.setText(progress.message);
+        if (progress.message.isEmpty() && state.photo != null && preview.getDrawable() == null) {
+            status.setText(R.string.return_photo_error);
+        } else {
+            status.setText(progress.message);
+        }
     }
 
     private static void deletePhoto(File photo) {
@@ -178,6 +205,43 @@ public class ReturnCaptureActivity extends AppCompatActivity {
         private final MutableLiveData<UploadProgress> progress = new MutableLiveData<>(new UploadProgress(false, false, ""));
         private File photo;
         private File cameraOutput;
+
+        void importPhoto(Uri uri, Context context) {
+            UploadProgress previous = progress.getValue();
+            progress.setValue(new UploadProgress(true, previous.finished,
+                    context.getString(R.string.return_photo_importing)));
+            executor.execute(() -> {
+                File imported = null;
+                try {
+                    imported = File.createTempFile("selected-return-", ".img", context.getCacheDir());
+                    try (InputStream input = context.getContentResolver().openInputStream(uri);
+                         FileOutputStream output = new FileOutputStream(imported)) {
+                        if (input == null) {
+                            throw new IOException("Cannot open selected photo");
+                        }
+                        byte[] buffer = new byte[8192];
+                        int count;
+                        while ((count = input.read(buffer)) != -1) {
+                            output.write(buffer, 0, count);
+                        }
+                    }
+                    if (PhotoPreview.supportedMimeType(imported) == null) {
+                        progress.postValue(new UploadProgress(false, previous.finished,
+                                context.getString(R.string.return_photo_format_error)));
+                        return;
+                    }
+                    deletePhoto(photo);
+                    photo = imported;
+                    imported = null;
+                    progress.postValue(new UploadProgress(false, false, ""));
+                } catch (IOException | SecurityException error) {
+                    progress.postValue(new UploadProgress(false, previous.finished,
+                            context.getString(R.string.return_photo_error)));
+                } finally {
+                    deletePhoto(imported);
+                }
+            });
+        }
 
         void upload(int loan, String username, String password, android.content.Context context) {
             File snapshot = photo;

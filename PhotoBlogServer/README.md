@@ -1,7 +1,7 @@
-# Django 이미지 블로그 (Mobile/Web Service Project) 
+# 공용장비 반납 검수 서버
 by kiokahn@khu.ac.kr
 
-텍스트 블로그 + 이미지 모델(./blog/models.py) 만 추가된 테스트용 코드입니다.
+Django와 Django REST framework로 반납 사진 등록, Edge 분석 결과 게시, 결과 조회를 제공한다.
 
 ## 가상환경
 
@@ -45,27 +45,8 @@ python manage.py createsuperuser
 python manage.py runserver
 ```
 
-## 브라우저 
-관리자 접속 후 권한 획득 이후 "+" 버튼이 우 상단에 보여짐
+## 화면과 API
 
-관리자[http://127.0.0.1:8000/admin/]
-
-사용자[http://127.0.0.1:8000/]
-
-Api Root[http://127.0.0.1:8000/api_root/]
-
-
-## telnet 테스트
-
-```bash
-telnet 127.0.0.1 8000
-```
-
-아래 "Host"의 경우 ".mysite/settings.py"파일 내 "ALLOWED_HOSTS"에 등록되지 않은 호스트는 http 400 error 응답 함 
-```
-GET /media/images/pig.png HTTP/1.1
-Host: 127.0.0.1
-User-Agent: Mozilla/5.0
-
-
-```
+- `/`에서 `/inspection-results/`로 이동한다. 로그인하면 본인이 등록한 검수 건과 처리 상태를 볼 수 있다.
+- 검수 메모 편집은 Django 관리자에 등록된 반납 검수 건에서 수행한다. 관리자 권한이 있는 사용자는 웹 상세의 편집 링크로 이동할 수 있다.
+- Android는 `/api_root/return-inspections/`에서 사진을 등록하고 검수 목록·상세를 조회한다. Edge 워커는 같은 API의 선점·원본 조회·결과 등록 경로를 사용한다.

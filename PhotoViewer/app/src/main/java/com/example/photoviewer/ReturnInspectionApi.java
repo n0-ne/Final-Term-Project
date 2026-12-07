@@ -44,12 +44,17 @@ final class ReturnInspectionApi {
     }
 
     JSONObject uploadReturn(int loanNumber, File photo, String token) throws IOException, JSONException {
+        String mimeType = PhotoPreview.supportedMimeType(photo);
+        if (mimeType == null) {
+            throw new IOException("Unsupported return photo");
+        }
+        String extension = mimeType.equals("image/jpeg") ? "jpg" : mimeType.substring("image/".length());
         String boundary = UUID.randomUUID().toString();
         byte[] header = ("--" + boundary + "\r\n"
                 + "Content-Disposition: form-data; name=\"loan\"\r\n\r\n" + loanNumber + "\r\n"
                 + "--" + boundary + "\r\n"
-                + "Content-Disposition: form-data; name=\"photo\"; filename=\"return-" + loanNumber + ".jpg\"\r\n"
-                + "Content-Type: image/jpeg\r\n\r\n").getBytes(StandardCharsets.UTF_8);
+                + "Content-Disposition: form-data; name=\"photo\"; filename=\"return-" + loanNumber + "." + extension + "\"\r\n"
+                + "Content-Type: " + mimeType + "\r\n\r\n").getBytes(StandardCharsets.UTF_8);
         byte[] footer = ("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8);
         HttpURLConnection connection = openPost(INSPECTIONS,
                 "multipart/form-data; boundary=" + boundary);

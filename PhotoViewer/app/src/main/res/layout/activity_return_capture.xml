@@ -40,6 +40,12 @@
             android:layout_marginTop="12dp"
             android:text="@string/return_take_photo" />
 
+        <Button
+            android:id="@+id/return_pick_photo"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/return_pick_photo" />
+
         <ImageView
             android:id="@+id/return_photo_preview"
             android:layout_width="match_parent"

@@ -1,24 +1,21 @@
 {% load static %}
 <!DOCTYPE html>
-<html>
+<html lang="ko">
 <head>
-    <title>Web Service project web-blog</title>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>공용장비 반납 검수</title>
     <link rel="stylesheet" href="//maxcdn.bootstrapcdn.com/bootstrap/3.2.0/css/bootstrap.min.css">
     <link rel="stylesheet" href="//maxcdn.bootstrapcdn.com/bootstrap/3.2.0/css/bootstrap-theme.min.css">
-    <link href='//fonts.googleapis.com/css?family=Lobster&subset=latin,latin-ext' rel='stylesheet' type='text/css'>
     <link rel="stylesheet" href="{% static 'css/blog.css' %}">
 </head>
 <body>
     <div class="page-header">
-        {% if user.is_authenticated %}
-        <a href="{% url 'post_new' %}" class="top-menu">
-            <span class="glyphicon glyphicon-plus"></span>
-        </a>
-        {% endif %}
-        <h1><a href="/">Web Service project web-blog</a></h1>
+        <div class="container">
+            <h1><a href="{% url 'inspection_results' %}">공용장비 반납 검수</a></h1>
+        </div>
     </div>
     <div class="content container">
-        <p><a href="{% url 'inspection_results' %}">반납 검수 결과</a></p>
         <div class="row">
             <div class="col-md-8">
                 {% block content %}

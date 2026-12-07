@@ -23,6 +23,15 @@
         android:layout_marginTop="12dp"
         android:text="@string/return_results_reload" />
 
+    <SearchView
+        android:id="@+id/return_results_search"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:iconifiedByDefault="false"
+        android:inputType="number"
+        android:queryHint="@string/return_results_search"
+        android:visibility="gone" />
+
     <TextView
         android:id="@+id/return_results_message"
         android:layout_width="match_parent"

@@ -11,6 +11,7 @@ import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.ImageView;
 import android.widget.ListView;
+import android.widget.SearchView;
 import android.widget.TextView;
 
 import androidx.activity.OnBackPressedCallback;
@@ -40,13 +41,13 @@ public class ReturnResultsActivity extends AppCompatActivity {
     private TextView heading;
     private Button action;
     private TextView message;
+    private SearchView search;
     private ListView list;
     private View detail;
     private TextView metadata;
     private TextView quantities;
     private ImageView image;
     private ArrayAdapter<InspectionRow> adapter;
-    private List<InspectionRow> visibleRows;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -66,6 +67,7 @@ public class ReturnResultsActivity extends AppCompatActivity {
         heading = findViewById(R.id.return_results_heading);
         action = findViewById(R.id.return_results_action);
         message = findViewById(R.id.return_results_message);
+        search = findViewById(R.id.return_results_search);
         list = findViewById(R.id.return_results_list);
         detail = findViewById(R.id.return_results_detail);
         metadata = findViewById(R.id.return_result_metadata);
@@ -75,10 +77,26 @@ public class ReturnResultsActivity extends AppCompatActivity {
         list.setAdapter(adapter);
 
         state = new ViewModelProvider(this).get(ResultsState.class);
+        search.setQuery(state.query, false);
+        search.setOnQueryTextListener(new SearchView.OnQueryTextListener() {
+            @Override
+            public boolean onQueryTextSubmit(String query) {
+                search.clearFocus();
+                return true;
+            }
+
+            @Override
+            public boolean onQueryTextChange(String query) {
+                state.query = query.trim();
+                renderRows(state.current());
+                return true;
+            }
+        });
         state.screen.observe(this, this::render);
         list.setOnItemClickListener((parent, view, position, id) -> {
             InspectionRow row = adapter.getItem(position);
             if (row != null) {
+                search.clearFocus();
                 state.loadDetail(row.id, getApplicationContext());
             }
         });
@@ -120,19 +138,16 @@ public class ReturnResultsActivity extends AppCompatActivity {
     private void render(Screen screen) {
         boolean showDetail = screen.inspectionId != 0;
         heading.setText(showDetail ? R.string.return_result_title : R.string.return_results_title);
-        action.setText(showDetail ? R.string.return_results_back : R.string.return_results_reload);
+        action.setText(showDetail ? R.string.return_results_back
+                : state.isSignedIn() ? R.string.return_results_reload : R.string.return_results_login);
         action.setEnabled(showDetail || !screen.loading);
-        message.setText(screen.message);
-        message.setVisibility(screen.message.isEmpty() ? View.GONE : View.VISIBLE);
-        list.setVisibility(showDetail ? View.GONE : View.VISIBLE);
+        boolean showList = !showDetail && state.isSignedIn();
+        search.setVisibility(showList ? View.VISIBLE : View.GONE);
+        list.setVisibility(showList ? View.VISIBLE : View.GONE);
         list.setEnabled(!screen.loading);
         detail.setVisibility(showDetail && screen.detail != null ? View.VISIBLE : View.GONE);
 
-        if (visibleRows != screen.rows) {
-            visibleRows = screen.rows;
-            adapter.clear();
-            adapter.addAll(visibleRows);
-        }
+        renderRows(screen);
         InspectionDetail result = screen.detail;
         if (result == null) {
             image.setImageDrawable(null);
@@ -145,12 +160,37 @@ public class ReturnResultsActivity extends AppCompatActivity {
         image.setImageBitmap(result.image);
     }
 
+    private void renderRows(Screen screen) {
+        if (screen == null) {
+            return;
+        }
+        String status = screen.message;
+        if (screen.inspectionId == 0) {
+            List<InspectionRow> matches = new ArrayList<>();
+            for (InspectionRow row : screen.rows) {
+                if (row.matches(state.query)) {
+                    matches.add(row);
+                }
+            }
+            adapter.setNotifyOnChange(false);
+            adapter.clear();
+            adapter.addAll(matches);
+            adapter.notifyDataSetChanged();
+            if (status.isEmpty() && !screen.rows.isEmpty() && matches.isEmpty()) {
+                status = getString(R.string.return_results_no_matches);
+            }
+        }
+        message.setText(status);
+        message.setVisibility(status.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
     public static class ResultsState extends ViewModel {
         private final ReturnInspectionApi api = new ReturnInspectionApi(BuildConfig.PHOTO_BLOG_URL);
         private final ExecutorService network = Executors.newSingleThreadExecutor();
         private final Handler main = new Handler(Looper.getMainLooper());
         private final MutableLiveData<Screen> screen = new MutableLiveData<>();
         private String token;
+        private String query = "";
         private List<InspectionRow> rows = Collections.emptyList();
         private int generation;
 
@@ -266,12 +306,19 @@ public class ReturnResultsActivity extends AppCompatActivity {
 
     private static final class InspectionRow {
         final int id;
+        final int loan;
         final String label;
 
         InspectionRow(JSONObject item, Context context) throws JSONException {
             id = item.getInt("id");
+            loan = item.getInt("loan");
             label = context.getString(R.string.return_results_row,
-                    id, item.getInt("loan"), item.getString("status_display"));
+                    id, loan, item.getString("status_display"));
+        }
+
+        boolean matches(String query) {
+            return query.isEmpty() || String.valueOf(id).contains(query)
+                    || String.valueOf(loan).contains(query);
         }
 
         @Override
