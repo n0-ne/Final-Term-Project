@@ -2,23 +2,16 @@ package com.example.photoviewer;
 
 import android.content.ActivityNotFoundException;
 import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
-import android.graphics.ImageDecoder;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Bundle;
-import android.text.InputType;
 import android.view.View;
-import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ImageView;
-import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
-import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.FileProvider;
 import androidx.core.graphics.Insets;
@@ -34,7 +27,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public class ReturnCaptureActivity extends AppCompatActivity {
-    private static final int PREVIEW_SIZE = 1024;
     private static final String PHOTO_PATH = "photoPath";
     private static final String CAMERA_PATH = "cameraPath";
     private static final String RECEIPT = "receipt";
@@ -135,7 +127,7 @@ public class ReturnCaptureActivity extends AppCompatActivity {
         Bitmap thumbnail = null;
         try {
             if (state.photo != null && state.photo.isFile()) {
-                thumbnail = decodePreview(state.photo);
+                thumbnail = PhotoPreview.decode(state.photo);
             }
         } catch (IOException ignored) {
             // The user can retake the photo if it cannot be decoded.
@@ -151,29 +143,6 @@ public class ReturnCaptureActivity extends AppCompatActivity {
         }
     }
 
-    private static Bitmap decodePreview(File photo) throws IOException {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            return ImageDecoder.decodeBitmap(ImageDecoder.createSource(photo), (decoder, info, source) -> {
-                int width = info.getSize().getWidth();
-                int height = info.getSize().getHeight();
-                int longest = Math.max(width, height);
-                if (longest > PREVIEW_SIZE) {
-                    decoder.setTargetSize(Math.max(1, width * PREVIEW_SIZE / longest),
-                            Math.max(1, height * PREVIEW_SIZE / longest));
-                }
-            });
-        }
-        BitmapFactory.Options options = new BitmapFactory.Options();
-        options.inJustDecodeBounds = true;
-        BitmapFactory.decodeFile(photo.getPath(), options);
-        options.inJustDecodeBounds = false;
-        options.inSampleSize = 1;
-        while (Math.max(options.outWidth, options.outHeight) / options.inSampleSize > PREVIEW_SIZE) {
-            options.inSampleSize *= 2;
-        }
-        return BitmapFactory.decodeFile(photo.getPath(), options);
-    }
-
     private void confirmUpload() {
         int loan;
         try {
@@ -187,41 +156,8 @@ public class ReturnCaptureActivity extends AppCompatActivity {
             return;
         }
 
-        LinearLayout fields = new LinearLayout(this);
-        fields.setOrientation(LinearLayout.VERTICAL);
-        int padding = Math.round(24 * getResources().getDisplayMetrics().density);
-        fields.setPadding(padding, 0, padding, 0);
-        EditText username = new EditText(this);
-        username.setSingleLine(true);
-        username.setHint(R.string.return_username);
-        username.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_NORMAL);
-        EditText password = new EditText(this);
-        password.setSingleLine(true);
-        password.setHint(R.string.return_password);
-        password.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        fields.addView(username);
-        fields.addView(password);
-
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(R.string.return_login).setView(fields)
-                .setNegativeButton(android.R.string.cancel, null).setPositiveButton(R.string.return_submit_photo, null)
-                .create();
-        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
-            String account = username.getText().toString().trim();
-            String secret = password.getText().toString();
-            if (account.isEmpty()) {
-                username.setError(getString(R.string.return_required));
-                return;
-            }
-            if (secret.isEmpty()) {
-                password.setError(getString(R.string.return_required));
-                return;
-            }
-            password.getText().clear();
-            state.upload(loan, account, secret, getApplicationContext());
-            dialog.dismiss();
-        }));
-        dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-        dialog.show();
+        ReturnLoginDialog.show(this, R.string.return_submit_photo,
+                (username, password) -> state.upload(loan, username, password, getApplicationContext()));
     }
 
     private void renderProgress(UploadProgress progress) {

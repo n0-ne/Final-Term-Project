@@ -141,6 +141,8 @@ public class MainActivity extends AppCompatActivity {
         themeButton = findViewById(R.id.btn_theme);
         findViewById(R.id.btn_return_capture).setOnClickListener(view ->
                 startActivity(new android.content.Intent(this, ReturnCaptureActivity.class)));
+        findViewById(R.id.btn_return_results).setOnClickListener(view ->
+                startActivity(new android.content.Intent(this, ReturnResultsActivity.class)));
         imageDiskCache = new ImageDiskCache(this);
 
         gridMode = viewerPreferences.getBoolean(

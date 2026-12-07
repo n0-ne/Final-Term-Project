@@ -1,11 +1,15 @@
 package com.example.photoviewer;
 
+import android.util.Log;
+
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -15,6 +19,9 @@ import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 
 final class ReturnInspectionApi {
+    private static final String TAG = "ReturnInspectionApi";
+    private static final String INSPECTIONS = "/api_root/return-inspections/";
+
     private final String serverUrl;
 
     ReturnInspectionApi(String serverUrl) {
@@ -30,7 +37,7 @@ final class ReturnInspectionApi {
             try (OutputStream output = connection.getOutputStream()) {
                 output.write(body);
             }
-            return readResponse(connection, HttpURLConnection.HTTP_OK, true).getString("token");
+            return new JSONObject(readResponse(connection, HttpURLConnection.HTTP_OK, true)).getString("token");
         } finally {
             connection.disconnect();
         }
@@ -44,7 +51,7 @@ final class ReturnInspectionApi {
                 + "Content-Disposition: form-data; name=\"photo\"; filename=\"return-" + loanNumber + ".jpg\"\r\n"
                 + "Content-Type: image/jpeg\r\n\r\n").getBytes(StandardCharsets.UTF_8);
         byte[] footer = ("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8);
-        HttpURLConnection connection = openPost("/api_root/return-inspections/",
+        HttpURLConnection connection = openPost(INSPECTIONS,
                 "multipart/form-data; boundary=" + boundary);
         try {
             connection.setRequestProperty("Authorization", "Token " + token);
@@ -54,33 +61,90 @@ final class ReturnInspectionApi {
                 copy(input, output);
                 output.write(footer);
             }
-            return readResponse(connection, HttpURLConnection.HTTP_CREATED, false);
+            return new JSONObject(readResponse(connection, HttpURLConnection.HTTP_CREATED, false));
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    JSONArray listInspections(String token) throws IOException, JSONException {
+        return new JSONArray(getJson(INSPECTIONS, token));
+    }
+
+    JSONObject getInspection(int inspectionId, String token) throws IOException, JSONException {
+        return new JSONObject(getJson(INSPECTIONS + inspectionId + "/", token));
+    }
+
+    void downloadImage(int inspectionId, String resultImage, String token, File output) throws IOException {
+        URL base = new URL(serverUrl);
+        URL url = resultImage.isEmpty()
+                ? new URL(base, INSPECTIONS + inspectionId + "/original/") : new URL(base, resultImage);
+        if (!base.getProtocol().equals(url.getProtocol()) || !base.getHost().equalsIgnoreCase(url.getHost())
+                || effectivePort(base) != effectivePort(url) || url.getUserInfo() != null) {
+            throw new IOException("Invalid return inspection image URL");
+        }
+
+        HttpURLConnection connection = open(url, "GET", "*/*");
+        try {
+            if (resultImage.isEmpty()) {
+                connection.setRequestProperty("Authorization", "Token " + token);
+            }
+            requireStatus(connection, HttpURLConnection.HTTP_OK, false);
+            try (InputStream input = connection.getInputStream(); OutputStream destination = new FileOutputStream(output)) {
+                copy(input, destination);
+            }
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    private static int effectivePort(URL url) {
+        return url.getPort() == -1 ? url.getDefaultPort() : url.getPort();
+    }
+
+    private String getJson(String path, String token) throws IOException {
+        HttpURLConnection connection = open(new URL(serverUrl + path), "GET", "application/json");
+        try {
+            connection.setRequestProperty("Authorization", "Token " + token);
+            return readResponse(connection, HttpURLConnection.HTTP_OK, false);
         } finally {
             connection.disconnect();
         }
     }
 
     private HttpURLConnection openPost(String path, String contentType) throws IOException {
-        HttpURLConnection connection = (HttpURLConnection) new URL(serverUrl + path).openConnection();
-        connection.setRequestMethod("POST");
+        HttpURLConnection connection = open(new URL(serverUrl + path), "POST", "application/json");
         connection.setDoOutput(true);
-        connection.setConnectTimeout(10_000);
-        connection.setReadTimeout(30_000);
-        connection.setInstanceFollowRedirects(false);
         connection.setRequestProperty("Content-Type", contentType);
-        connection.setRequestProperty("Accept", "application/json");
         return connection;
     }
 
-    private JSONObject readResponse(HttpURLConnection connection, int expectedStatus, boolean login)
-            throws IOException, JSONException {
+    private static HttpURLConnection open(URL url, String method, String accept) throws IOException {
+        HttpURLConnection connection = (HttpURLConnection) url.openConnection();
+        connection.setRequestMethod(method);
+        connection.setConnectTimeout(10_000);
+        connection.setReadTimeout(30_000);
+        connection.setInstanceFollowRedirects(false);
+        connection.setUseCaches(false);
+        connection.setRequestProperty("Accept", accept);
+        return connection;
+    }
+
+    private static void requireStatus(HttpURLConnection connection, int expectedStatus, boolean login)
+            throws IOException {
         int code = connection.getResponseCode();
+        Log.i(TAG, connection.getRequestMethod() + " " + connection.getURL().getPath() + " -> HTTP " + code);
         if (code != expectedStatus) {
             throw new HttpError(code, login);
         }
+    }
+
+    private static String readResponse(HttpURLConnection connection, int expectedStatus, boolean login)
+            throws IOException {
+        requireStatus(connection, expectedStatus, login);
         try (InputStream input = connection.getInputStream(); ByteArrayOutputStream body = new ByteArrayOutputStream()) {
             copy(input, body);
-            return new JSONObject(body.toString(StandardCharsets.UTF_8.name()));
+            return body.toString(StandardCharsets.UTF_8.name());
         }
     }
 

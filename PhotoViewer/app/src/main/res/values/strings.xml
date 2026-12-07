@@ -17,4 +17,18 @@
     <string name="return_login_failed">로그인 실패 (HTTP %1$d). 계정 정보를 확인하세요.</string>
     <string name="return_upload_failed">등록 실패 (HTTP %1$d). 대여 번호와 사진을 확인하세요.</string>
     <string name="return_connection_failed">서버 응답을 확인하지 못했습니다. 다시 보내기 전에 웹에서 등록 여부를 확인하세요.</string>
+    <string name="return_results_title">반납 검수 목록</string>
+    <string name="return_result_title">반납 검수 결과</string>
+    <string name="return_results_reload">목록 새로고침</string>
+    <string name="return_results_back">목록으로</string>
+    <string name="return_results_login">로그인하고 조회</string>
+    <string name="return_results_empty">등록된 검수 건이 없습니다.</string>
+    <string name="return_results_account_needed">서버 계정으로 로그인해 검수 목록을 확인하세요.</string>
+    <string name="return_results_loading">검수 정보를 불러오는 중입니다.</string>
+    <string name="return_results_error">검수 정보를 불러오지 못했습니다. 서버 연결을 확인하세요.</string>
+    <string name="return_results_http_error">검수 조회 실패 (HTTP %1$d)</string>
+    <string name="return_results_row">검수 ID %1$d · 대여 번호 %2$d\n%3$s</string>
+    <string name="return_result_counts">노트북 %1$d개 · 키보드 %2$d개 · 마우스 %3$d개</string>
+    <string name="return_result_image">검출 박스가 표시된 결과 사진</string>
+    <string name="return_original_image">반납 원본 사진</string>
 </resources>
