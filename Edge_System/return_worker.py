@@ -163,15 +163,16 @@ def describe_count_change(loan, inspection_id, previous, counts):
     return f'{context} previous_inspection={previous["id"]} | {comparison}'
 
 
-def process_one(base_url, token, weights, device, verify_auth=False, assets=None):
+def process_one(base_url, token, weights, device, verify_auth=False, assets=None, *, inspection_id=None):
     endpoint = f'{base_url.rstrip("/")}/api_root/return-inspections/'
+    claim_url = endpoint + (f'{inspection_id}/claim/' if inspection_id is not None else 'claim/')
     with requests.Session() as session:
         if verify_auth:
-            rejected = request(session, 'POST', endpoint + 'claim/')
+            rejected = request(session, 'POST', claim_url)
             if rejected.status_code != 401:
                 raise RuntimeError('An unauthenticated Edge claim must return HTTP 401.')
         session.headers['Authorization'] = f'Token {token}'
-        claimed = request(session, 'POST', endpoint + 'claim/')
+        claimed = request(session, 'POST', claim_url)
         claimed.raise_for_status()
         if claimed.status_code == 204:
             log('No pending inspections.')
@@ -217,11 +218,15 @@ def main():
     parser.add_argument('--weights', type=Path, default=YOLO_DIR / 'yolov5s.pt')
     parser.add_argument('--device', default='cpu', help='cpu or CUDA device index, for example 0')
     parser.add_argument('--verify-auth', action='store_true', help='Verify that an anonymous claim is rejected.')
-    parser.add_argument('--photo', type=Path, help='Analyze a local photo without connecting to Django.')
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument('--photo', type=Path, help='Analyze a local photo without connecting to Django.')
+    source.add_argument('--inspection-id', type=int, help='Claim this pending inspection instead of the next in the queue.')
     parser.add_argument('--register-vr', metavar='ASSET_ID', help='Register the single QR in --photo.')
     options = parser.parse_args()
     if options.register_vr and not options.photo:
         parser.error('--register-vr requires --photo.')
+    if options.inspection_id is not None and not 0 < options.inspection_id <= 9223372036854775807:
+        parser.error('--inspection-id must be a positive database ID.')
     try:
         photo = options.photo.read_bytes() if options.photo else None
         if options.register_vr:
@@ -240,7 +245,8 @@ def main():
     token = os.environ.get('EDGE_TOKEN')
     if not token:
         parser.error('Set EDGE_TOKEN to the Django token of an Edge staff account.')
-    process_one(options.server, token, options.weights.resolve(), options.device, options.verify_auth, assets)
+    process_one(options.server, token, options.weights.resolve(), options.device, options.verify_auth, assets,
+                inspection_id=options.inspection_id)
 
 
 if __name__ == '__main__':

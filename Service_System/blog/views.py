@@ -209,9 +209,24 @@ class ReturnInspectionViewSet(
             permission_classes=[IsAdminUser])
     def claim(self, request):
         pending = ReturnInspection.objects.filter(status=ReturnInspection.Status.PENDING)
+        claimed = self._claim_pending(pending)
+        return claimed if claimed is not None else Response(status=status.HTTP_204_NO_CONTENT)
+
+    @action(detail=True, methods=['post'], url_path='claim', authentication_classes=[TokenAuthentication],
+            permission_classes=[IsAdminUser])
+    def claim_inspection(self, request, pk=None):
+        inspection = self.get_object()
+        pending = ReturnInspection.objects.filter(pk=inspection.pk, status=ReturnInspection.Status.PENDING)
+        claimed = self._claim_pending(pending)
+        if claimed is not None:
+            return claimed
+        return Response({'detail': 'Only a pending inspection can be claimed.'},
+                        status=status.HTTP_409_CONFLICT)
+
+    def _claim_pending(self, pending):
         while (candidate := pending.order_by('pk').first()) is not None:
             if pending.filter(pk=candidate.pk).update(
-                status=ReturnInspection.Status.PROCESSING, claimed_by=request.user,
+                status=ReturnInspection.Status.PROCESSING, claimed_by=self.request.user,
             ):
                 candidate.refresh_from_db()
                 previous = ReturnInspection.objects.filter(
@@ -225,7 +240,6 @@ class ReturnInspectionViewSet(
                     'detection_counts': previous.detection_counts,
                 }
                 return Response(payload)
-        return Response(status=status.HTTP_204_NO_CONTENT)
 
     @action(detail=True)
     def original(self, request, pk=None):

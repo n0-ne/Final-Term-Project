@@ -5,6 +5,14 @@
 - `Service_System/` — Django 서버와 반납 검수 API
 - `Client_System/` — Android 앱
 
+## Windows에서 검수 한 건 분석
+
+1. 사진을 등록한 뒤 웹이나 앱에서 **검수 ID**를 확인한다.
+2. 64비트 Windows에서 [검출 실행.cmd](Edge_System/검출%20실행.cmd)를 더블클릭한다. 첫 실행에는 인터넷 연결이 필요하다. 실행 환경이 없으면 Python과 YOLO CPU 패키지를 준비하며, 공식 YOLOv5s 모델이 없으면 내려받아 SHA-256을 확인한다.
+3. **검수 ID**와 서버의 **직원 계정**을 입력하고 **검출 시작**을 누른다. 완료되면 **웹에서 결과 열기**를 누르거나 앱에서 같은 ID를 조회한다.
+
+기본 서버는 PythonAnywhere다. 서버에는 지정 ID를 가져가는 `POST /api_root/return-inspections/<id>/claim/` 경로가 배포돼 있어야 한다. 대기 중인 검수만 처리한다. 직원 계정 비밀번호와 Edge 토큰은 실행 중에만 사용한다. 개발자가 로컬 Django와 연결할 때는 런처를 시작하기 전에 `EDGE_SERVER_URL`을 로컬 서버 주소로 지정할 수 있다.
+
 ## 로컬 Django 실행
 
 Windows PowerShell에서 저장소 루트를 기준으로 실행한다. Python 3.14를 사용한다.
@@ -26,7 +34,7 @@ Set-Location Service_System
 
 API 클라이언트는 세션 또는 `Authorization: Token <token>`을 사용한다. 토큰은 `/api-token-auth/`로 발급할 수 있다.
 
-## Edge에서 검수 사진 한 건 분석
+## 개발용 Edge 명령 실행
 
 서버를 켜고 대여 또는 반납 사진을 먼저 등록한다. PowerShell에서 저장소 루트를 기준으로 실행한다. 사전학습 가중치 `yolov5s.pt`를 `Edge_System/YOLOv5/`에 두고, 대상 Django 서버의 직원 계정에서 발급한 토큰을 입력한다.
 

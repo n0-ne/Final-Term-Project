@@ -150,6 +150,30 @@ class ReturnInspectionAPITest(APITestCase):
         self.assertContains(web, 'VR 태그 확인 1개')
         self.assertContains(web, 'VR-01')
 
+    def test_edge_can_claim_a_specific_pending_inspection(self):
+        older = ReturnInspection.objects.create(loan=self.loan, submitted_by=self.user, photo='returns/older.png')
+        selected = ReturnInspection.objects.create(loan=self.loan, submitted_by=self.user, photo='returns/selected.png')
+        url = reverse('return-inspection-claim-inspection', args=[selected.pk])
+        self.assertEqual(self.client.post(url).status_code, status.HTTP_401_UNAUTHORIZED)
+        self.client.credentials(HTTP_AUTHORIZATION=f'Token {self.token.key}')
+        self.assertEqual(self.client.post(url).status_code, status.HTTP_403_FORBIDDEN)
+
+        edge = get_user_model().objects.create_user(username='edge-target-test', is_staff=True)
+        token = Token.objects.create(user=edge)
+        self.client.credentials(HTTP_AUTHORIZATION=f'Token {token.key}')
+        response = self.client.post(url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['id'], selected.pk)
+        selected.refresh_from_db()
+        older.refresh_from_db()
+        self.assertEqual(selected.status, ReturnInspection.Status.PROCESSING)
+        self.assertEqual(selected.claimed_by, edge)
+        self.assertEqual(older.status, ReturnInspection.Status.PENDING)
+        self.assertEqual(self.client.post(url).status_code, status.HTTP_409_CONFLICT)
+        missing = reverse('return-inspection-claim-inspection', args=[selected.pk + 1])
+        self.assertEqual(self.client.post(missing).status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(self.client.post(reverse('return-inspection-claim')).data['id'], older.pk)
+
     def test_claim_compares_with_latest_earlier_analysis_for_the_same_loan(self):
         completed = ReturnInspection.Status.ANALYZED
         photo = 'returns/example.png'
