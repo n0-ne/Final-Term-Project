@@ -98,6 +98,7 @@ class ReturnInspection(models.Model):
         settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True,
         related_name='claimed_return_inspections',
     )
+    web_analysis_started_at = models.DateTimeField(null=True, blank=True, editable=False)
     result_image = models.ImageField(upload_to='returns/results/%Y/%m/%d/', blank=True)
     detections = models.JSONField(default=list, blank=True)
     laptop_candidates = models.JSONField(default=list, blank=True)

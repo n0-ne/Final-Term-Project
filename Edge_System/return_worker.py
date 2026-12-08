@@ -11,6 +11,7 @@ from time import perf_counter
 
 import requests
 
+from inspection_image import annotate_inspection
 from vr_tags import find_vr_tags, read_registry, register_asset
 
 
@@ -40,7 +41,7 @@ def detect_equipment(photo, weights, device, vr_tags=(), *, laptop_candidates=No
 
     import numpy as np
     import torch
-    from PIL import Image, ImageDraw, ImageFont, ImageOps
+    from PIL import Image, ImageOps
     from torchvision.ops import batched_nms
 
     from models.common import DetectMultiBackend
@@ -92,10 +93,8 @@ def detect_equipment(photo, weights, device, vr_tags=(), *, laptop_candidates=No
         keep = batched_nms(boxes[:, :4], boxes[:, 4], boxes[:, 5].long(), NMS_IOU)
         boxes = boxes[keep]
 
-    draw = ImageDraw.Draw(image)
-    font = ImageFont.load_default(size=max(16, image.width // 60))
-    stroke = max(2, image.width // 240)
     detections = []
+    new_candidates = []
     for left, top, right, bottom, confidence, class_id in boxes.tolist():
         label = model.names[int(class_id)]
         detection = {
@@ -105,27 +104,14 @@ def detect_equipment(photo, weights, device, vr_tags=(), *, laptop_candidates=No
         if confidence <= MIN_CONFIDENCE:
             if laptop_candidates is not None and len(laptop_candidates) < MAX_LAPTOP_CANDIDATES:
                 laptop_candidates.append(detection)
-                draw.rectangle((left, top, right, bottom), outline='#e8870c', width=stroke)
-                draw.text((left + stroke, top + stroke), f'laptop? {confidence:.1%}', font=font,
-                          fill='white', stroke_width=stroke, stroke_fill='#8a4100')
+                new_candidates.append(detection)
             continue
-        draw.rectangle((left, top, right, bottom), outline='#2d5cdf', width=stroke)
-        draw.text((left + stroke, top + stroke), f'{label} {confidence:.2f}', font=font,
-                  fill='white', stroke_width=stroke, stroke_fill='#234097')
         detection['confidence'] = round(confidence, 4)
         detections.append(detection)
-    for tag in vr_tags:
-        left, top, right, bottom = (
-            value * dimension for value, dimension in zip(tag['bbox'], (image.width, image.height) * 2)
-        )
-        draw.rectangle((left, top, right, bottom), outline='#149049', width=stroke)
-        draw.text((left + stroke, top + stroke), f"VR TAG {tag['asset_id']}", font=font,
-                  fill='white', stroke_width=stroke, stroke_fill='#115d33')
-    output = BytesIO()
-    image.save(output, format='JPEG', quality=90)
+    result_image = annotate_inspection(image, detections, new_candidates, vr_tags)
     log(f'YOLOv5 {weights.name} | COCO {len(model.names)} classes | views=0,90 | '
         f'conf={MIN_CONFIDENCE:.2f} | elapsed={perf_counter() - started:.2f}s')
-    return detections, output.getvalue()
+    return detections, result_image
 
 
 def analyze_photo(photo, weights, device, assets):

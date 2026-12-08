@@ -6,8 +6,20 @@
     <p>대여 번호 <strong>{{ inspection.loan.number }}</strong> / 검수 ID <strong>{{ inspection.pk }}</strong></p>
     <p>{{ inspection.get_status_display }}</p>
     {% for message in messages %}
-        <p class="alert alert-danger" role="alert">{{ message }}</p>
+        {% if message.tags == 'error' %}
+            <p class="alert alert-danger" role="alert">{{ message }}</p>
+        {% else %}
+            <p role="status">{{ message }}</p>
+        {% endif %}
     {% endfor %}
+    {% if can_detect %}
+        <form method="post" action="{% url 'detect_inspection' inspection.pk %}"
+              onsubmit="this.querySelector('button').disabled = true; this.querySelector('[role=status]').hidden = false;">
+            {% csrf_token %}
+            <button class="btn btn-primary" type="submit">검출</button>
+            <span role="status" hidden>사진을 분석 중입니다…</span>
+        </form>
+    {% endif %}
     {% if manual_quantities %}
         <h3>등록자가 입력한 확인 수량</h3>
         <ul>{% for label, amount in manual_quantities %}<li>{{ label }} {{ amount }}개</li>{% endfor %}</ul>

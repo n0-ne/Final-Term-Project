@@ -11,10 +11,20 @@ https://docs.djangoproject.com/en/6.0/ref/settings/
 """
 
 import os
+import sys
 from pathlib import Path
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
+sys.path.append(str(BASE_DIR.parent))
+
+EDGE_DIR = BASE_DIR.parent / 'Edge_System'
+INSPECTION_MODEL = Path(os.environ.get(
+    'DJANGO_INSPECTION_MODEL', EDGE_DIR / '.edge-runtime' / 'yolov5s.onnx',
+))
+INSPECTION_VR_REGISTRY = Path(os.environ.get(
+    'DJANGO_INSPECTION_VR_REGISTRY', EDGE_DIR / 'vr_assets.local.json',
+))
 
 
 # Quick-start development settings - unsuitable for production

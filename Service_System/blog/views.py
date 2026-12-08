@@ -1,10 +1,16 @@
+import logging
+from datetime import timedelta
+
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import transaction
-from django.db.models import F
+from django.db.models import F, Q
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
 from django.views.decorators.http import require_POST
 from rest_framework import mixins, status, viewsets
 from rest_framework.authentication import SessionAuthentication, TokenAuthentication
@@ -12,10 +18,16 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAdminUser, IsAuthenticated
 from rest_framework.response import Response
 
+from Edge_System.web_inference import analyze
+
 from .forms import StockConfirmationForm
 from .inventory import confirm_inventory, stock_rows, stock_snapshot
 from .models import Loan, LoanItem, ReturnConfirmation, ReturnInspection
 from .serializers import InspectionResultSerializer, ManualQuantitiesSerializer, ReturnInspectionSerializer
+
+
+logger = logging.getLogger(__name__)
+WEB_ANALYSIS_TIMEOUT = timedelta(minutes=5)
 
 
 def visible_inspections(user):
@@ -32,6 +44,26 @@ def can_review_return(user):
 def lock_loan(loan_id):
     # A write serializes edits and confirmations on SQLite as well.
     Loan.objects.filter(pk=loan_id).update(number=F('number'))
+
+
+def ready_for_web_analysis(now):
+    return Q(status=ReturnInspection.Status.PENDING) | Q(
+        status=ReturnInspection.Status.PROCESSING,
+        web_analysis_started_at__lte=now - WEB_ANALYSIS_TIMEOUT,
+    )
+
+
+def save_analysis(inspection, claim, data):
+    with transaction.atomic():
+        if not claim.update(
+            status=ReturnInspection.Status.ANALYZED, detections=data['detections'],
+            vr_tags=data['vr_tags'], laptop_candidates=data['laptop_candidates'],
+            web_analysis_started_at=None,
+        ):
+            return False
+        inspection.result_image = data['result_image']
+        inspection.save(update_fields=['result_image'])
+    return True
 
 
 def compare_counts(expected, detected, vr_tag_count=0, manual=None):
@@ -99,6 +131,7 @@ def inspection_results(request, pk=None):
     confirmed_quantities = checkout.quantities if is_checkout and checkout else {}
     return render(request, 'blog/inspection_results.html', {
         'inspection': inspection,
+        'can_detect': results.filter(ready_for_web_analysis(timezone.now()), pk=inspection.pk).exists(),
         'counts': [(label, counts[value]) for value, label in ReturnInspection.Equipment.choices],
         'confirmation': confirmation,
         'has_expected_quantities': bool(expected),
@@ -122,6 +155,42 @@ def inspection_results(request, pk=None):
             for key, label in LoanItem.EQUIPMENT_CHOICES if key in confirmed_quantities
         ],
     })
+
+
+@login_required(login_url='rest_framework:login')
+@require_POST
+def detect_inspection(request, pk):
+    inspections = visible_inspections(request.user)
+    inspection = get_object_or_404(inspections, pk=pk)
+    now = timezone.now()
+    if not inspections.filter(ready_for_web_analysis(now), pk=pk).update(
+        status=ReturnInspection.Status.PROCESSING, claimed_by=None, web_analysis_started_at=now,
+    ):
+        messages.info(request, '이미 분석 중이거나 분석이 완료된 검수입니다.')
+        return redirect('inspection_result_detail', pk=pk)
+
+    claim = ReturnInspection.objects.filter(
+        pk=pk, status=ReturnInspection.Status.PROCESSING, web_analysis_started_at=now,
+    )
+    try:
+        with inspection.photo.open('rb') as original:
+            detections, candidates, tags, image = analyze(
+                original.read(), settings.INSPECTION_MODEL, settings.INSPECTION_VR_REGISTRY,
+            )
+        result = InspectionResultSerializer(data={
+            'detections': detections,
+            'laptop_candidates': candidates,
+            'vr_tags': tags,
+            'result_image': SimpleUploadedFile(f'inspection-{pk}.jpg', image, content_type='image/jpeg'),
+        })
+        result.is_valid(raise_exception=True)
+        save_analysis(inspection, claim, result.validated_data)
+    except Exception:
+        logger.exception('Web analysis failed for inspection %s', pk)
+        messages.error(request, '검출을 완료하지 못했습니다. 잠시 후 다시 시도하세요.')
+    finally:
+        claim.update(status=ReturnInspection.Status.PENDING, web_analysis_started_at=None)
+    return redirect('inspection_result_detail', pk=pk)
 
 
 @login_required(login_url='rest_framework:login')
@@ -257,16 +326,9 @@ class ReturnInspectionViewSet(
         inspection = self.get_object()
         payload = InspectionResultSerializer(data=request.data)
         payload.is_valid(raise_exception=True)
-        with transaction.atomic():
-            if not self._claimed_task(inspection.pk).update(
-                status=ReturnInspection.Status.ANALYZED, detections=payload.validated_data['detections'],
-                vr_tags=payload.validated_data['vr_tags'],
-                laptop_candidates=payload.validated_data['laptop_candidates'],
-            ):
-                return Response({'detail': 'Edge must claim this inspection first.'},
-                                status=status.HTTP_409_CONFLICT)
-            inspection.result_image = payload.validated_data['result_image']
-            inspection.save(update_fields=['result_image'])
+        if not save_analysis(inspection, self._claimed_task(inspection.pk), payload.validated_data):
+            return Response({'detail': 'Edge must claim this inspection first.'},
+                            status=status.HTTP_409_CONFLICT)
         inspection.refresh_from_db()
         return Response(self.get_serializer(inspection).data)
 

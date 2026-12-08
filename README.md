@@ -1,11 +1,22 @@
 # 공용장비 대여·반납 검수
 
-- `Edge_System/return_worker.py` — 대여·반납 사진을 분석하고 검출 결과를 서버에 등록하는 PC 워커
+- `Edge_System/web_inference.py` — 웹 검출 버튼에서 실행하는 YOLOv5s·VR QR 분석
+- `Edge_System/return_worker.py` — 개발·오프라인 검증용 PC 워커
 - `Edge_System/YOLOv5/` — 재사용한 YOLOv5 검출기
 - `Service_System/` — Django 서버와 반납 검수 API
 - `Client_System/` — Android 앱
 
-## Windows에서 검수 한 건 분석
+## 웹에서 검수 한 건 분석
+
+1. 앱에서 대여 또는 반납 사진을 등록한다.
+2. 같은 계정으로 웹에 로그인하고 해당 **검수 ID**의 상세 화면에서 **검출**을 누른다. 직원 계정은 검수 목록의 모든 건을 처리할 수 있다.
+3. **분석 완료**가 표시되면 결과 사진과 품목 수량, VR 자산 태그를 확인한다. 앱에서도 같은 ID의 결과를 조회할 수 있다.
+
+웹 검출은 공식 YOLOv5s ONNX 모델을 서버에서 실행한다. 서버에 모델이 없으면 GitHub에서 한 번 내려받아 파일 크기와 SHA-256을 확인한다. 외부 다운로드가 제한된 서버에서는 [공식 릴리스 모델](https://github.com/ultralytics/yolov5/releases/tag/v7.0)의 `yolov5s.onnx`를 미리 배치한다. 기본 위치는 `Edge_System/.edge-runtime/yolov5s.onnx`이고, `DJANGO_INSPECTION_MODEL`로 지정할 수 있다. VR 태그 분석에는 기존 형식의 자산 등록 파일이 필요하다. 기본 위치는 `Edge_System/vr_assets.local.json`이고, `DJANGO_INSPECTION_VR_REGISTRY`로 지정할 수 있다.
+
+서버 Python에서 `cv2`와 NumPy를 가져올 수 있어야 한다. PythonAnywhere에서 시스템 OpenCV를 쓰는 경우 서버 가상환경에 시스템 패키지를 노출한다. 시스템 OpenCV가 없으면 `Service_System/requirements-detection.txt`의 패키지를 설치한다.
+
+## Windows PC 워커로 검수 한 건 분석
 
 1. 사진을 등록한 뒤 웹이나 앱에서 **검수 ID**를 확인한다.
 2. 64비트 Windows에서 [검출 실행.cmd](Edge_System/검출%20실행.cmd)를 더블클릭한다. 첫 실행에는 인터넷 연결이 필요하다. 실행 환경이 없으면 Python과 YOLO CPU 패키지를 준비하며, 공식 YOLOv5s 모델이 없으면 내려받아 SHA-256을 확인한다.
@@ -20,6 +31,7 @@ Windows PowerShell에서 저장소 루트를 기준으로 실행한다. Python 3
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r Service_System/requirements.txt
+.\.venv\Scripts\python.exe -m pip install -r Service_System/requirements-detection.txt
 Set-Location Service_System
 ..\.venv\Scripts\python.exe manage.py migrate
 ..\.venv\Scripts\python.exe manage.py createsuperuser --username reviewer5716
@@ -27,8 +39,8 @@ Set-Location Service_System
 ```
 
 1. 앱의 **대여**에서 새 대여 번호로 사진을 올린다. API로는 `POST /api_root/return-inspections/checkout/`에 대여 번호 `loan`과 `photo`를 보낸다.
-2. Edge가 분석하면 [웹 검수 목록](http://127.0.0.1:8000/inspection-results/)에서 대여 상세를 열고, 검수 변경 권한이 있는 직원이 실물 수량을 확인한 뒤 **대여 확정**을 누른다.
-3. 앱의 **반납**에서 같은 번호로 사진을 올린다. API는 `POST /api_root/return-inspections/`를 사용한다. Edge 분석 후 웹에서 대여 확정 수량과 대조하고 **반납 확정**을 누른다.
+2. [웹 검수 목록](http://127.0.0.1:8000/inspection-results/)에서 대여 상세를 열고 **검출**을 누른다. 검수 변경 권한이 있는 직원이 실물 수량을 확인한 뒤 **대여 확정**을 누른다.
+3. 앱의 **반납**에서 같은 번호로 사진을 올린다. API는 `POST /api_root/return-inspections/`를 사용한다. 웹에서 **검출**을 누르고 대여 확정 수량과 대조한 뒤 **반납 확정**을 누른다.
 
 초기 재고는 `Service_System/blog/inventory.json`에 품목별 10개로 정의한다. 마이그레이션 `0010`이 초기 재고를 읽고, 실제 가용 재고는 Django DB의 JSON 필드에서 확정 기록과 같은 트랜잭션으로 갱신한다. 웹 상세와 목록에서 가용 재고를 확인할 수 있으며 인증된 `GET /api_root/return-inspections/inventory/`로도 조회할 수 있다. 새 대여 번호는 대여 1회와 전량 반납 1회를 지원한다. 기존 반납 기록은 기존 방식으로 계속 조회하고 확정할 수 있다.
 
