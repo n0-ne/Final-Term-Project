@@ -2,6 +2,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
+from django.db.models import F
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
@@ -13,8 +14,8 @@ from rest_framework.response import Response
 
 from .forms import StockConfirmationForm
 from .inventory import confirm_inventory, stock_rows, stock_snapshot
-from .models import LoanItem, ReturnConfirmation, ReturnInspection
-from .serializers import InspectionResultSerializer, ReturnInspectionSerializer
+from .models import Loan, LoanItem, ReturnConfirmation, ReturnInspection
+from .serializers import InspectionResultSerializer, ManualQuantitiesSerializer, ReturnInspectionSerializer
 
 
 def visible_inspections(user):
@@ -28,15 +29,23 @@ def can_review_return(user):
     return user.is_staff and user.has_perm('blog.change_returninspection')
 
 
-def compare_counts(expected, detected, vr_tag_count=0):
+def lock_loan(loan_id):
+    # A write serializes edits and confirmations on SQLite as well.
+    Loan.objects.filter(pk=loan_id).update(number=F('number'))
+
+
+def compare_counts(expected, detected, vr_tag_count=0, manual=None):
+    manual = manual or {}
     rows = []
     for equipment, label in LoanItem.EQUIPMENT_CHOICES:
         planned = expected.get(equipment, 0)
-        actual = detected.get(equipment)
+        automatic = detected.get(equipment)
+        entered = manual.get(equipment)
+        actual = automatic if entered is None else entered
         tag_count = vr_tag_count if equipment == LoanItem.VR_HEADSET else 0
-        if not planned and not actual and not tag_count:
+        if not planned and not automatic and not tag_count and entered is None:
             continue
-        if tag_count:
+        if tag_count and entered is None:
             status_text = f'태그 확인 {tag_count}개'
         elif actual is None:
             status_text = '실물 확인'
@@ -46,7 +55,7 @@ def compare_counts(expected, detected, vr_tag_count=0):
             status_text = f'초과 검출 {actual - planned}개'
         else:
             status_text = '일치'
-        rows.append({'label': label, 'planned': planned, 'actual': actual, 'status': status_text})
+        rows.append({'label': label, 'planned': planned, 'actual': automatic, 'manual': entered, 'status': status_text})
     return rows
 
 
@@ -84,14 +93,22 @@ def inspection_results(request, pk=None):
     can_review = can_review_return(request.user)
     stock_form = None
     if inspection.loan.borrower_id and can_review and analyzed and not confirmation and (is_checkout or checkout):
-        stock_form = StockConfirmationForm(initial={LoanItem.VR_HEADSET: vr_tag_count, **counts})
+        stock_form = StockConfirmationForm(initial={
+            LoanItem.VR_HEADSET: vr_tag_count, **counts, **inspection.manual_quantities,
+        })
     confirmed_quantities = checkout.quantities if is_checkout and checkout else {}
     return render(request, 'blog/inspection_results.html', {
         'inspection': inspection,
         'counts': [(label, counts[value]) for value, label in ReturnInspection.Equipment.choices],
         'confirmation': confirmation,
         'has_expected_quantities': bool(expected),
-        'comparison': compare_counts(expected, counts, vr_tag_count) if expected and analyzed else [],
+        'comparison': compare_counts(expected, counts, vr_tag_count, inspection.manual_quantities)
+        if expected and analyzed else [],
+        'manual_quantities': [
+            (label, inspection.manual_quantities[key])
+            for key, label in LoanItem.EQUIPMENT_CHOICES if key in inspection.manual_quantities
+        ],
+        'laptop_candidate_scores': [f'{box["confidence"]:.1%}' for box in inspection.laptop_candidates],
         'analyzed': analyzed,
         'vr_tags': vr_tags,
         'same_vr_assets': same_vr_assets,
@@ -124,7 +141,9 @@ def confirm_return(request, pk):
             messages.error(request, '모든 품목의 확인 수량을 0부터 최대 재고 사이의 숫자로 입력하세요.')
         else:
             try:
-                confirm_inventory(inspection, request.user, form.quantities)
+                with transaction.atomic():
+                    lock_loan(inspection.loan_id)
+                    confirm_inventory(inspection, request.user, form.quantities)
             except ValueError as error:
                 messages.error(request, str(error))
     else:
@@ -132,11 +151,13 @@ def confirm_return(request, pk):
         if not expected:
             messages.error(request, '예정 품목을 먼저 등록하세요.')
         else:
-            ReturnConfirmation.objects.get_or_create(loan=inspection.loan, defaults={
-                'inspection': inspection,
-                'confirmed_by': request.user,
-                'expected_quantities': expected,
-            })
+            with transaction.atomic():
+                lock_loan(inspection.loan_id)
+                ReturnConfirmation.objects.get_or_create(loan=inspection.loan, defaults={
+                    'inspection': inspection,
+                    'confirmed_by': request.user,
+                    'expected_quantities': expected,
+                })
     return redirect('inspection_result_detail', pk=inspection.pk)
 
 
@@ -166,6 +187,23 @@ class ReturnInspectionViewSet(
     @action(detail=False, methods=['get'])
     def inventory(self, request):
         return Response(stock_snapshot())
+
+    @action(detail=True, methods=['post'], url_path='manual-quantities')
+    def manual_quantities(self, request, pk=None):
+        inspection = self.get_object()
+        if inspection.submitted_by_id != request.user.pk:
+            raise PermissionDenied
+        payload = ManualQuantitiesSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        with transaction.atomic():
+            lock_loan(inspection.loan_id)
+            inspection.refresh_from_db()
+            if inspection.operation_confirmation is not None:
+                return Response({'detail': '확정된 대여·반납의 수량은 수정할 수 없습니다.'},
+                                status=status.HTTP_409_CONFLICT)
+            inspection.manual_quantities = payload.validated_data['quantities']
+            inspection.save(update_fields=['manual_quantities'])
+        return Response(self.get_serializer(inspection).data)
 
     @action(detail=False, methods=['post'], authentication_classes=[TokenAuthentication],
             permission_classes=[IsAdminUser])
@@ -209,6 +247,7 @@ class ReturnInspectionViewSet(
             if not self._claimed_task(inspection.pk).update(
                 status=ReturnInspection.Status.ANALYZED, detections=payload.validated_data['detections'],
                 vr_tags=payload.validated_data['vr_tags'],
+                laptop_candidates=payload.validated_data['laptop_candidates'],
             ):
                 return Response({'detail': 'Edge must claim this inspection first.'},
                                 status=status.HTTP_409_CONFLICT)

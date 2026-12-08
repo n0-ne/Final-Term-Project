@@ -100,6 +100,8 @@ class ReturnInspection(models.Model):
     )
     result_image = models.ImageField(upload_to='returns/results/%Y/%m/%d/', blank=True)
     detections = models.JSONField(default=list, blank=True)
+    laptop_candidates = models.JSONField(default=list, blank=True)
+    manual_quantities = models.JSONField(default=dict, blank=True)
     vr_tags = models.JSONField(default=list, blank=True)
     review_note = models.TextField('검수 메모', blank=True)
 
@@ -109,6 +111,11 @@ class ReturnInspection(models.Model):
         for detection in self.detections:
             counts[detection['label']] += 1
         return counts
+
+    @property
+    def operation_confirmation(self):
+        related = 'checkout_confirmation' if self.operation == self.Operation.CHECKOUT else 'return_confirmation'
+        return getattr(self.loan, related, None)
 
     def __str__(self):
         return f'{self.loan.number} / {self.pk}'

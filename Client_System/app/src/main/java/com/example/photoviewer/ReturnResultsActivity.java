@@ -49,6 +49,9 @@ public class ReturnResultsActivity extends AppCompatActivity {
     private View detail;
     private TextView metadata;
     private TextView quantities;
+    private TextView laptopCandidates;
+    private TextView manualQuantities;
+    private Button editQuantities;
     private ImageView image;
     private Button chooseDetection;
     private Button showOverview;
@@ -79,6 +82,9 @@ public class ReturnResultsActivity extends AppCompatActivity {
         detail = findViewById(R.id.return_results_detail);
         metadata = findViewById(R.id.return_result_metadata);
         quantities = findViewById(R.id.return_result_counts);
+        laptopCandidates = findViewById(R.id.return_result_laptop_candidates);
+        manualQuantities = findViewById(R.id.return_result_manual_quantities);
+        editQuantities = findViewById(R.id.return_edit_result_quantities);
         image = findViewById(R.id.return_result_photo);
         chooseDetection = findViewById(R.id.return_detection_choose);
         showOverview = findViewById(R.id.return_detection_overview);
@@ -120,6 +126,13 @@ public class ReturnResultsActivity extends AppCompatActivity {
                     .show();
         });
         showOverview.setOnClickListener(view -> state.focus.setValue(null));
+        editQuantities.setOnClickListener(view -> {
+            Screen current = state.current();
+            if (current != null && !current.loading && current.detail != null && current.detail.canEditQuantities) {
+                ManualQuantityDialog.show(this, current.detail.manualQuantities,
+                        values -> state.saveQuantities(values, getApplicationContext()));
+            }
+        });
         list.setOnItemClickListener((parent, view, position, id) -> {
             InspectionRow row = adapter.getItem(position);
             if (row != null) {
@@ -187,6 +200,13 @@ public class ReturnResultsActivity extends AppCompatActivity {
         metadata.setText(result.row.label);
         quantities.setVisibility(result.hasResult ? View.VISIBLE : View.GONE);
         quantities.setText(result.quantities);
+        laptopCandidates.setText(getString(R.string.return_laptop_candidates, result.laptopCandidateCount));
+        laptopCandidates.setVisibility(result.laptopCandidateCount > 0 ? View.VISIBLE : View.GONE);
+        String summary = ManualQuantityDialog.summarize(this, result.manualQuantities);
+        manualQuantities.setText(summary);
+        manualQuantities.setVisibility(summary.isEmpty() ? View.GONE : View.VISIBLE);
+        editQuantities.setVisibility(result.canEditQuantities ? View.VISIBLE : View.GONE);
+        editQuantities.setEnabled(!screen.loading);
         image.setContentDescription(getString(result.hasResult ? R.string.return_result_image : R.string.return_original_image));
         image.setImageBitmap(result.image);
         renderFocus(state.focus.getValue());
@@ -298,6 +318,10 @@ public class ReturnResultsActivity extends AppCompatActivity {
         }
 
         void loadDetail(int inspectionId, Context context) {
+            loadDetail(inspectionId, context, "");
+        }
+
+        private void loadDetail(int inspectionId, Context context, String feedback) {
             int request = ++generation;
             String session = token;
             showLoading(inspectionId, context);
@@ -314,17 +338,56 @@ public class ReturnResultsActivity extends AppCompatActivity {
                     }
                     Bitmap bitmap = downloadPhoto(inspectionId, resultImage, session, context,
                             PhotoPreview.PREVIEW_MAX_SIZE);
-                    List<Detection> detections = hasResult
-                            ? readDetections(payload.optJSONArray("detections"), context) : Collections.emptyList();
+                    List<Detection> detections = new ArrayList<>();
+                    List<Detection> candidates = readDetections(payload.optJSONArray("laptop_candidates"), context, true);
+                    if (hasResult) {
+                        detections.addAll(readDetections(payload.optJSONArray("detections"), context, false));
+                        detections.addAll(candidates);
+                    }
                     InspectionDetail result = new InspectionDetail(new InspectionRow(payload, context),
-                            quantities, bitmap, hasResult, detections);
+                            quantities, bitmap, hasResult, detections, candidates.size(),
+                            ManualQuantityDialog.fromInspection(payload), payload.optBoolean("can_edit_quantities"));
                     main.post(() -> {
                         if (request == generation) {
-                            screen.setValue(new Screen(rows, inspectionId, false, "", result));
+                            screen.setValue(new Screen(rows, inspectionId, false, feedback, result));
                         }
                     });
                 } catch (IOException | JSONException error) {
                     showFailure(request, inspectionId, error, context);
+                }
+            });
+        }
+
+        void saveQuantities(JSONObject values, Context context) {
+            Screen active = current();
+            if (active == null || active.loading || active.detail == null || !active.detail.canEditQuantities) {
+                return;
+            }
+            int request = generation;
+            String session = token;
+            screen.setValue(new Screen(rows, active.inspectionId, true,
+                    context.getString(R.string.return_quantities_saving), active.detail));
+            network.execute(() -> {
+                try {
+                    api.saveManualQuantities(active.inspectionId, values, session);
+                    main.post(() -> {
+                        if (request == generation) {
+                            loadDetail(active.inspectionId, context, context.getString(R.string.return_quantities_saved));
+                        }
+                    });
+                } catch (IOException | JSONException error) {
+                    main.post(() -> {
+                        if (request != generation) {
+                            return;
+                        }
+                        String feedback = ManualQuantityDialog.errorMessage(context, error);
+                        if (error instanceof ReturnInspectionApi.HttpError
+                                && ((ReturnInspectionApi.HttpError) error).code == 409) {
+                            loadDetail(active.inspectionId, context, feedback);
+                        } else {
+                            screen.setValue(new Screen(rows, active.inspectionId, false, feedback, active.detail));
+                        }
+                    });
                 }
             });
         }
@@ -410,7 +473,7 @@ public class ReturnResultsActivity extends AppCompatActivity {
         }
     }
 
-    private static List<Detection> readDetections(JSONArray items, Context context) {
+    private static List<Detection> readDetections(JSONArray items, Context context, boolean candidate) {
         if (items == null) {
             return Collections.emptyList();
         }
@@ -442,7 +505,9 @@ public class ReturnResultsActivity extends AppCompatActivity {
                 continue;
             }
             int number = occurrences.merge(kind, 1, Integer::sum);
-            String label = context.getString(R.string.return_detection_entry, context.getString(name), number, confidence);
+            String label = candidate
+                    ? context.getString(R.string.return_laptop_candidate, number, 100 * confidence)
+                    : context.getString(R.string.return_detection_entry, context.getString(name), number, confidence);
             detections.add(new Detection(label, left, top, right, bottom));
         }
         return detections;
@@ -499,14 +564,21 @@ public class ReturnResultsActivity extends AppCompatActivity {
         final Bitmap image;
         final boolean hasResult;
         final List<Detection> detections;
+        final int laptopCandidateCount;
+        final JSONObject manualQuantities;
+        final boolean canEditQuantities;
 
         InspectionDetail(InspectionRow row, String quantities, Bitmap image, boolean hasResult,
-                         List<Detection> detections) {
+                         List<Detection> detections, int laptopCandidateCount,
+                         JSONObject manualQuantities, boolean canEditQuantities) {
             this.row = row;
             this.quantities = quantities;
             this.image = image;
             this.hasResult = hasResult;
             this.detections = detections;
+            this.laptopCandidateCount = laptopCandidateCount;
+            this.manualQuantities = manualQuantities;
+            this.canEditQuantities = canEditQuantities;
         }
     }
 

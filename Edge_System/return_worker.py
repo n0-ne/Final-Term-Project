@@ -18,6 +18,8 @@ ROOT = Path(__file__).resolve().parent
 YOLO_DIR = ROOT / 'YOLOv5'
 EQUIPMENT = ('laptop', 'keyboard', 'mouse')
 MIN_CONFIDENCE = 0.25
+LAPTOP_CANDIDATE_CONFIDENCE = 0.01
+MAX_LAPTOP_CANDIDATES = 10
 NMS_IOU = 0.45
 EDGE_FRACTION = 0.01
 SMALL_BOX_FRACTION = 0.0025
@@ -27,7 +29,7 @@ def log(message):
     print(f'{datetime.now():%Y-%m-%d %H:%M:%S} {message}', flush=True)
 
 
-def detect_equipment(photo, weights, device, vr_tags=()):
+def detect_equipment(photo, weights, device, vr_tags=(), *, laptop_candidates=None):
     runtime = ROOT / '.edge-runtime'
     runtime.mkdir(exist_ok=True)
     os.environ.setdefault('YOLOv5_AUTOINSTALL', 'false')
@@ -55,6 +57,7 @@ def detect_equipment(photo, weights, device, vr_tags=()):
         if not all(label in classes for label in EQUIPMENT):
             raise ValueError('Weights are missing one or more required equipment classes.')
         equipment_ids = [classes[label] for label in EQUIPMENT]
+        threshold = MIN_CONFIDENCE if laptop_candidates is None else LAPTOP_CANDIDATE_CONFIDENCE
         views = []
         for rotate in (False, True):
             frame = image.transpose(Image.Transpose.ROTATE_90) if rotate else image
@@ -63,8 +66,11 @@ def detect_equipment(photo, weights, device, vr_tags=()):
             tensor = torch.from_numpy(np.ascontiguousarray(resized.transpose(2, 0, 1))).to(model.device)
             tensor = tensor.float().unsqueeze(0) / 255.0
             frame_boxes = non_max_suppression(
-                model(tensor), MIN_CONFIDENCE, NMS_IOU, classes=equipment_ids,
+                model(tensor), threshold, NMS_IOU, classes=equipment_ids,
             )[0]
+            frame_boxes = frame_boxes[
+                (frame_boxes[:, 4] > MIN_CONFIDENCE) | (frame_boxes[:, 5] == classes['laptop'])
+            ]
             coordinates = scale_boxes(tensor.shape[2:], frame_boxes[:, :4], pixels.shape).round()
             if rotate:
                 left, top, right, bottom = coordinates.unbind(dim=1)
@@ -92,13 +98,22 @@ def detect_equipment(photo, weights, device, vr_tags=()):
     detections = []
     for left, top, right, bottom, confidence, class_id in boxes.tolist():
         label = model.names[int(class_id)]
+        detection = {
+            'label': label, 'confidence': round(confidence, 6),
+            'bbox': [left / image.width, top / image.height, right / image.width, bottom / image.height],
+        }
+        if confidence <= MIN_CONFIDENCE:
+            if laptop_candidates is not None and len(laptop_candidates) < MAX_LAPTOP_CANDIDATES:
+                laptop_candidates.append(detection)
+                draw.rectangle((left, top, right, bottom), outline='#e8870c', width=stroke)
+                draw.text((left + stroke, top + stroke), f'laptop? {confidence:.1%}', font=font,
+                          fill='white', stroke_width=stroke, stroke_fill='#8a4100')
+            continue
         draw.rectangle((left, top, right, bottom), outline='#2d5cdf', width=stroke)
         draw.text((left + stroke, top + stroke), f'{label} {confidence:.2f}', font=font,
                   fill='white', stroke_width=stroke, stroke_fill='#234097')
-        detections.append({
-            'label': label, 'confidence': round(confidence, 4),
-            'bbox': [left / image.width, top / image.height, right / image.width, bottom / image.height],
-        })
+        detection['confidence'] = round(confidence, 4)
+        detections.append(detection)
     for tag in vr_tags:
         left, top, right, bottom = (
             value * dimension for value, dimension in zip(tag['bbox'], (image.width, image.height) * 2)
@@ -115,14 +130,17 @@ def detect_equipment(photo, weights, device, vr_tags=()):
 
 def analyze_photo(photo, weights, device, assets):
     tags = find_vr_tags(photo, assets)
-    detections, result_image = detect_equipment(photo, weights, device, tags)
+    candidates = []
+    detections, result_image = detect_equipment(photo, weights, device, tags, laptop_candidates=candidates)
     counts = {label: sum(box['label'] == label for box in detections) for label in EQUIPMENT}
     log('Detected: ' + ', '.join(f'{label}={count}' for label, count in counts.items()))
+    scores = ', '.join(f'{box["confidence"]:.1%}' for box in candidates)
+    log(f'Laptop candidates: {len(candidates)}' + (f' ({scores})' if scores else ''))
     if tags:
         log(f"VR tags: {len(tags)} ({', '.join(tag['asset_id'] for tag in tags)})")
     else:
         log('VR tags: 0 (manual inspection)')
-    return detections, result_image, tags, counts
+    return detections, result_image, tags, counts, candidates
 
 
 def request(session, method, url, **kwargs):
@@ -167,16 +185,21 @@ def process_one(base_url, token, weights, device, verify_auth=False, assets=None
                 raise RuntimeError('Restart Django with the updated inspection claim code.')
             photo = request(session, 'GET', detail_url + 'original/')
             photo.raise_for_status()
-            detections, result_image, tags, counts = analyze_photo(photo.content, weights, device, assets)
+            detections, result_image, tags, counts, candidates = analyze_photo(photo.content, weights, device, assets)
             change = describe_count_change(task['loan'], inspection_id, task['previous_inspection'], counts)
             result = request(session, 'POST', detail_url + 'result/',
-                             data={'detections': json.dumps(detections), 'vr_tags': json.dumps(tags)},
+                             data={
+                                 'detections': json.dumps(detections), 'vr_tags': json.dumps(tags),
+                                 'laptop_candidates': json.dumps(candidates),
+                             },
                              files={'result_image': (f'inspection-{inspection_id}.jpg', result_image, 'image/jpeg')})
             result.raise_for_status()
             log(change)
             published = result.json()
             if tags and 'vr_tags' not in published:
                 log('This service version does not store VR asset tags.')
+            if candidates and 'laptop_candidates' not in published:
+                log('This service version does not store laptop candidates.')
             log(f'loan={task["loan"]} inspection_id={inspection_id} status={published["status"]}')
         except Exception:
             try:

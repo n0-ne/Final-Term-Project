@@ -74,6 +74,22 @@
                 android:layout_marginTop="12dp"
                 android:textAppearance="?attr/textAppearanceBodyLarge" />
 
+            <TextView
+                android:id="@+id/return_result_laptop_candidates"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:textAppearance="?attr/textAppearanceBodyMedium"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/return_result_manual_quantities"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:textAppearance="?attr/textAppearanceBodyMedium"
+                android:visibility="gone" />
+
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -120,6 +136,14 @@
                 android:adjustViewBounds="true"
                 android:contentDescription="@string/return_result_image"
                 android:scaleType="fitCenter" />
+
+            <Button
+                android:id="@+id/return_edit_result_quantities"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="@string/return_edit_quantities"
+                android:visibility="gone" />
         </LinearLayout>
     </ScrollView>
 </LinearLayout>

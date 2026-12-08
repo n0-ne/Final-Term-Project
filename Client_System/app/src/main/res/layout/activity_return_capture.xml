@@ -70,5 +70,13 @@
             android:layout_marginTop="8dp"
             android:accessibilityLiveRegion="polite"
             android:textAppearance="?attr/textAppearanceBodyMedium" />
+
+        <Button
+            android:id="@+id/return_edit_capture_quantities"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="@string/return_edit_quantities"
+            android:visibility="gone" />
     </LinearLayout>
 </ScrollView>

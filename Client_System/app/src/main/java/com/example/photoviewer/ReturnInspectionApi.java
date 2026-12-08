@@ -81,6 +81,22 @@ final class ReturnInspectionApi {
         return new JSONObject(getJson(INSPECTIONS + inspectionId + "/", token));
     }
 
+    JSONObject saveManualQuantities(int inspectionId, JSONObject quantities, String token)
+            throws IOException, JSONException {
+        byte[] body = new JSONObject().put("quantities", quantities).toString().getBytes(StandardCharsets.UTF_8);
+        HttpURLConnection connection = openPost(INSPECTIONS + inspectionId + "/manual-quantities/", "application/json");
+        try {
+            connection.setRequestProperty("Authorization", "Token " + token);
+            connection.setFixedLengthStreamingMode(body.length);
+            try (OutputStream output = connection.getOutputStream()) {
+                output.write(body);
+            }
+            return new JSONObject(readResponse(connection, HttpURLConnection.HTTP_OK, false));
+        } finally {
+            connection.disconnect();
+        }
+    }
+
     void downloadImage(int inspectionId, String resultImage, String token, File output) throws IOException {
         URL base = new URL(serverUrl);
         URL url = resultImage.isEmpty()

@@ -24,6 +24,9 @@ import androidx.lifecycle.MutableLiveData;
 import androidx.lifecycle.ViewModel;
 import androidx.lifecycle.ViewModelProvider;
 
+import org.json.JSONException;
+import org.json.JSONObject;
+
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -36,12 +39,15 @@ public class ReturnCaptureActivity extends AppCompatActivity {
     private static final String PHOTO_PATH = "photoPath";
     private static final String CAMERA_PATH = "cameraPath";
     private static final String RECEIPT = "receipt";
+    private static final String INSPECTION_ID = "inspectionId";
+    private static final String MANUAL_QUANTITIES = "manualQuantities";
 
     private EditText loanNumber;
     private ImageView preview;
     private Button takePhoto;
     private Button pickPhoto;
     private Button upload;
+    private Button editQuantities;
     private TextView status;
     private CaptureState state;
     private File previewedPhoto;
@@ -75,6 +81,7 @@ public class ReturnCaptureActivity extends AppCompatActivity {
         takePhoto = findViewById(R.id.return_take_photo);
         pickPhoto = findViewById(R.id.return_pick_photo);
         upload = findViewById(R.id.return_submit_photo);
+        editQuantities = findViewById(R.id.return_edit_capture_quantities);
         status = findViewById(R.id.return_upload_status);
         checkout = getIntent().getBooleanExtra(EXTRA_CHECKOUT, false);
         TextView heading = findViewById(R.id.return_capture_heading);
@@ -86,7 +93,14 @@ public class ReturnCaptureActivity extends AppCompatActivity {
             state.cameraOutput = savedFile(savedInstanceState, CAMERA_PATH);
             String receipt = savedInstanceState.getString(RECEIPT);
             if (receipt != null) {
-                state.progress.setValue(new UploadProgress(false, true, receipt));
+                JSONObject quantities;
+                try {
+                    quantities = new JSONObject(savedInstanceState.getString(MANUAL_QUANTITIES, "{}"));
+                } catch (JSONException error) {
+                    quantities = new JSONObject();
+                }
+                state.progress.setValue(new UploadProgress(false, true, receipt,
+                        savedInstanceState.getInt(INSPECTION_ID), quantities, ""));
             }
         }
         state.progress.observe(this, progress -> {
@@ -104,6 +118,7 @@ public class ReturnCaptureActivity extends AppCompatActivity {
             }
         });
         upload.setOnClickListener(view -> confirmUpload());
+        editQuantities.setOnClickListener(view -> editUploadedQuantities());
     }
 
     @Override
@@ -118,6 +133,8 @@ public class ReturnCaptureActivity extends AppCompatActivity {
         UploadProgress current = state.progress.getValue();
         if (current != null && current.finished) {
             outState.putString(RECEIPT, current.message);
+            outState.putInt(INSPECTION_ID, current.inspectionId);
+            outState.putString(MANUAL_QUANTITIES, current.quantities.toString());
         }
     }
 
@@ -193,11 +210,37 @@ public class ReturnCaptureActivity extends AppCompatActivity {
         takePhoto.setEnabled(!progress.running);
         pickPhoto.setEnabled(!progress.running);
         upload.setEnabled(!progress.running && !progress.finished && preview.getDrawable() != null);
+        editQuantities.setVisibility(progress.inspectionId > 0 ? View.VISIBLE : View.GONE);
+        editQuantities.setEnabled(!progress.running);
         if (progress.message.isEmpty() && state.photo != null && preview.getDrawable() == null) {
             status.setText(R.string.return_photo_error);
         } else {
-            status.setText(progress.message);
+            String text = progress.message;
+            String summary = ManualQuantityDialog.summarize(this, progress.quantities);
+            if (!summary.isEmpty()) {
+                text += "\n" + summary;
+            }
+            if (!progress.quantityStatus.isEmpty()) {
+                text += "\n" + progress.quantityStatus;
+            }
+            status.setText(text);
         }
+    }
+
+    private void editUploadedQuantities() {
+        UploadProgress current = state.progress.getValue();
+        if (current == null || current.inspectionId <= 0 || current.running) {
+            return;
+        }
+        ManualQuantityDialog.show(this, current.quantities, quantities -> {
+            Context context = getApplicationContext();
+            if (state.token == null) {
+                ReturnLoginDialog.show(this, R.string.return_save_quantities,
+                        (username, password) -> state.saveQuantities(quantities, username, password, context));
+            } else {
+                state.saveQuantities(quantities, null, null, context);
+            }
+        });
     }
 
     private static void deletePhoto(File photo) {
@@ -211,11 +254,11 @@ public class ReturnCaptureActivity extends AppCompatActivity {
         private final MutableLiveData<UploadProgress> progress = new MutableLiveData<>(new UploadProgress(false, false, ""));
         private File photo;
         private File cameraOutput;
+        private String token;
 
         void importPhoto(Uri uri, Context context) {
             UploadProgress previous = progress.getValue();
-            progress.setValue(new UploadProgress(true, previous.finished,
-                    context.getString(R.string.return_photo_importing)));
+            progress.setValue(previous.withMessage(true, context.getString(R.string.return_photo_importing)));
             executor.execute(() -> {
                 File imported = null;
                 try {
@@ -232,8 +275,7 @@ public class ReturnCaptureActivity extends AppCompatActivity {
                         }
                     }
                     if (PhotoPreview.supportedMimeType(imported) == null) {
-                        progress.postValue(new UploadProgress(false, previous.finished,
-                                context.getString(R.string.return_photo_format_error)));
+                        progress.postValue(previous.withMessage(false, context.getString(R.string.return_photo_format_error)));
                         return;
                     }
                     deletePhoto(photo);
@@ -241,8 +283,7 @@ public class ReturnCaptureActivity extends AppCompatActivity {
                     imported = null;
                     progress.postValue(new UploadProgress(false, false, ""));
                 } catch (IOException | SecurityException error) {
-                    progress.postValue(new UploadProgress(false, previous.finished,
-                            context.getString(R.string.return_photo_error)));
+                    progress.postValue(previous.withMessage(false, context.getString(R.string.return_photo_error)));
                 } finally {
                     deletePhoto(imported);
                 }
@@ -255,11 +296,11 @@ public class ReturnCaptureActivity extends AppCompatActivity {
             executor.execute(() -> {
                 try {
                     ReturnInspectionApi api = new ReturnInspectionApi(BuildConfig.PHOTO_BLOG_URL);
-                    String token = api.login(username, password);
-                    var created = api.uploadInspection(loan, checkout, snapshot, token);
-                    String receipt = context.getString(R.string.return_uploaded,
-                            created.getInt("loan"), created.getInt("id"), created.getString("status_display"));
-                    progress.postValue(new UploadProgress(false, true, receipt));
+                    String session = api.login(username, password);
+                    JSONObject created = api.uploadInspection(loan, checkout, snapshot, session);
+                    UploadProgress receipt = receipt(created, "", context);
+                    token = session;
+                    progress.postValue(receipt);
                 } catch (ReturnInspectionApi.HttpError error) {
                     String message;
                     switch (error.reason) {
@@ -288,6 +329,45 @@ public class ReturnCaptureActivity extends AppCompatActivity {
             });
         }
 
+        void saveQuantities(JSONObject quantities, String username, String password, Context context) {
+            UploadProgress current = progress.getValue();
+            if (current == null || current.inspectionId <= 0 || current.running) {
+                return;
+            }
+            progress.setValue(current.withQuantityStatus(true, current.inspectionId,
+                    context.getString(R.string.return_quantities_saving)));
+            executor.execute(() -> {
+                try {
+                    ReturnInspectionApi api = new ReturnInspectionApi(BuildConfig.PHOTO_BLOG_URL);
+                    String session = username == null ? token : api.login(username, password);
+                    JSONObject updated = api.saveManualQuantities(current.inspectionId, quantities, session);
+                    token = session;
+                    progress.postValue(receipt(updated, context.getString(R.string.return_quantities_saved), context));
+                } catch (IOException | JSONException error) {
+                    int editableId = current.inspectionId;
+                    if (error instanceof ReturnInspectionApi.HttpError) {
+                        int code = ((ReturnInspectionApi.HttpError) error).code;
+                        if (code == 401) {
+                            token = null;
+                        } else if (code == 409) {
+                            editableId = 0;
+                        }
+                    }
+                    progress.postValue(current.withQuantityStatus(false, editableId,
+                            ManualQuantityDialog.errorMessage(context, error)));
+                }
+            });
+        }
+
+        private UploadProgress receipt(JSONObject payload, String feedback, Context context) throws JSONException {
+            int inspectionId = payload.getInt("id");
+            String message = context.getString(R.string.return_uploaded,
+                    payload.getInt("loan"), inspectionId, payload.getString("status_display"));
+            return new UploadProgress(false, true, message,
+                    payload.optBoolean("can_edit_quantities") ? inspectionId : 0,
+                    ManualQuantityDialog.fromInspection(payload), feedback);
+        }
+
         @Override
         protected void onCleared() {
             executor.execute(() -> {
@@ -302,11 +382,30 @@ public class ReturnCaptureActivity extends AppCompatActivity {
         final boolean running;
         final boolean finished;
         final String message;
+        final int inspectionId;
+        final JSONObject quantities;
+        final String quantityStatus;
 
         UploadProgress(boolean running, boolean finished, String message) {
+            this(running, finished, message, 0, new JSONObject(), "");
+        }
+
+        UploadProgress(boolean running, boolean finished, String message,
+                       int inspectionId, JSONObject quantities, String quantityStatus) {
             this.running = running;
             this.finished = finished;
             this.message = message;
+            this.inspectionId = inspectionId;
+            this.quantities = quantities;
+            this.quantityStatus = quantityStatus;
+        }
+
+        UploadProgress withMessage(boolean running, String message) {
+            return new UploadProgress(running, finished, message, inspectionId, quantities, "");
+        }
+
+        UploadProgress withQuantityStatus(boolean running, int inspectionId, String feedback) {
+            return new UploadProgress(running, finished, message, inspectionId, quantities, feedback);
         }
     }
 }

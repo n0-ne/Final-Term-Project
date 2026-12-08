@@ -246,7 +246,7 @@ class ReturnConfirmationTest(TestCase):
         confirm = reverse('confirm_return', kwargs={'pk': self.inspection.pk})
         self.client.force_login(self.reviewer)
         response = self.client.get(detail)
-        self.assertIn({'label': '마우스', 'planned': 3, 'actual': 2, 'status': '누락 의심 1개'},
+        self.assertIn({'label': '마우스', 'planned': 3, 'actual': 2, 'manual': None, 'status': '누락 의심 1개'},
                       response.context['comparison'])
         self.assertContains(response, '사진과 실물을 확인했습니다.')
 
@@ -346,7 +346,7 @@ class CheckoutInventoryTest(APITestCase):
         return self.client.post(reverse(f'return-inspection-{operation}'),
                                 {'loan': number, 'photo': self.photo()}, format='multipart')
 
-    def analyze(self, pk, vr_tags=None):
+    def analyze(self, pk, vr_tags=None, laptop_candidates=None):
         self.client.force_authenticate(user=None)
         self.client.credentials(HTTP_AUTHORIZATION=f'Token {self.edge_token.key}')
         claim = self.client.post(reverse('return-inspection-claim'))
@@ -358,9 +358,12 @@ class CheckoutInventoryTest(APITestCase):
         payload = {'detections': json.dumps(detections), 'result_image': self.photo()}
         if vr_tags is not None:
             payload['vr_tags'] = json.dumps(vr_tags)
+        if laptop_candidates is not None:
+            payload['laptop_candidates'] = json.dumps(laptop_candidates)
         response = self.client.post(reverse('return-inspection-result', args=[pk]), payload, format='multipart')
         self.assertEqual(response.status_code, 200)
         self.client.credentials()
+        return response
 
     def confirm(self, pk, mice=2, vr=0, user=None):
         self.client.force_authenticate(user=None)
@@ -426,6 +429,53 @@ class CheckoutInventoryTest(APITestCase):
         self.assertEqual(CheckoutConfirmation.objects.count(), 1)
         self.confirm(second, mice=1)
         self.assertEqual(Inventory.objects.get(pk=1).available['mouse'], 0)
+
+    def test_manual_quantities_survive_analysis_and_require_admin_confirmation(self):
+        checkout = self.submit()
+        pk = checkout.data['id']
+        edit = reverse('return-inspection-manual-quantities', args=[pk])
+        self.assertTrue(checkout.data['can_edit_quantities'])
+        self.client.force_authenticate(user=self.other)
+        self.assertEqual(self.client.post(edit, {'quantities': {'laptop': 1}}, format='json').status_code, 404)
+        self.client.force_authenticate(user=self.edge)
+        self.assertEqual(self.client.post(edit, {'quantities': {'laptop': 1}}, format='json').status_code, 403)
+        self.client.force_authenticate(user=self.borrower)
+        for invalid in ({'unknown': 1}, {'laptop': -1}, {'laptop': 11}, {'laptop': 1.5}):
+            with self.subTest(invalid=invalid):
+                self.assertEqual(self.client.post(edit, {'quantities': invalid}, format='json').status_code, 400)
+        entered = {'laptop': 2, 'mouse': 0}
+        response = self.client.post(edit, {'quantities': entered}, format='json')
+        self.assertEqual(response.data['manual_quantities'], entered)
+        candidate = {'label': 'laptop', 'confidence': 0.1165, 'bbox': [0.2, 0.2, 0.7, 0.7]}
+        analyzed = self.analyze(pk, laptop_candidates=[candidate])
+        self.assertEqual(analyzed.data['laptop_candidates'], [candidate])
+        self.assertEqual(analyzed.data['detection_counts'], {'laptop': 0, 'keyboard': 0, 'mouse': 2})
+        self.assertEqual(analyzed.data['manual_quantities'], entered)
+        self.client.force_authenticate(user=self.borrower)
+        response = self.client.post(edit, {'quantities': {'mouse': 1}}, format='json')
+        self.assertEqual(response.data['manual_quantities'], {'mouse': 1})
+        self.assertEqual(Inventory.objects.get(pk=1).available['mouse'], 10)
+
+        self.client.force_authenticate(user=None)
+        self.client.force_login(self.reviewer)
+        detail = self.client.get(reverse('inspection_result_detail', args=[pk]))
+        self.assertContains(detail, '노트북 후보')
+        self.assertEqual(detail.context['stock_form']['laptop'].value(), 0)
+        self.assertEqual(detail.context['stock_form']['mouse'].value(), 1)
+        self.confirm(pk, mice=1)
+        self.assertEqual(Inventory.objects.get(pk=1).available['mouse'], 9)
+        self.assertEqual(Inventory.objects.get(pk=1).available['laptop'], 10)
+        self.client.force_authenticate(user=self.borrower)
+        self.assertEqual(self.client.post(edit, {'quantities': {}}, format='json').status_code, 409)
+
+        returned = self.submit(operation='list').data['id']
+        return_edit = reverse('return-inspection-manual-quantities', args=[returned])
+        self.assertEqual(self.client.post(return_edit, {'quantities': {'mouse': 1}}, format='json').status_code, 200)
+        self.analyze(returned)
+        self.client.force_login(self.reviewer)
+        detail = self.client.get(reverse('inspection_result_detail', args=[returned]))
+        mouse = next(row for row in detail.context['comparison'] if row['label'] == '마우스')
+        self.assertEqual((mouse['planned'], mouse['actual'], mouse['manual'], mouse['status']), (1, 2, 1, '일치'))
 
 
 class PostModelTest(TestCase):
