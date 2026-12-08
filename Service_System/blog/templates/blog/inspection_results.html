@@ -1,0 +1,114 @@
+{% extends 'blog/base.html' %}
+{% block content %}
+{% if inspection %}
+    <p><a href="{% url 'inspection_results' %}">목록으로</a></p>
+    <h2>{{ inspection.get_operation_display }} 검수 결과</h2>
+    <p>대여 번호 <strong>{{ inspection.loan.number }}</strong> / 검수 ID <strong>{{ inspection.pk }}</strong></p>
+    <p>{{ inspection.get_status_display }}</p>
+    {% for message in messages %}
+        <p class="alert alert-danger" role="alert">{{ message }}</p>
+    {% endfor %}
+    {% if analyzed %}
+        <h3>VR 자산 태그</h3>
+        {% if vr_tags %}
+            <p>VR 태그 확인 {{ vr_tags|length }}개</p>
+            <ul>{% for tag in vr_tags %}<li>{{ tag.asset_id }}</li>{% endfor %}</ul>
+            {% if same_vr_assets is True %}
+                <p>대여 사진과 동일한 VR 자산 태그입니다.</p>
+            {% elif same_vr_assets is False %}
+                <p>대여 사진과 다른 VR 자산 태그가 확인됐습니다. 실물을 확인하세요.</p>
+            {% endif %}
+        {% else %}
+            <p>읽은 등록 태그가 없습니다. 실물 확인이 필요합니다.</p>
+        {% endif %}
+    {% endif %}
+    {% if is_checkout %}
+        {% if confirmed_quantities %}
+            <h3>대여 확정 수량</h3>
+            <ul>{% for label, amount in confirmed_quantities %}<li>{{ label }} {{ amount }}개</li>{% endfor %}</ul>
+        {% endif %}
+    {% else %}
+        <h3>예정 수량 대조</h3>
+        {% if checkout %}<p>대여 확정 수량을 기준으로 비교합니다.</p>{% endif %}
+    {% endif %}
+    {% if comparison %}
+        {% if confirmation %}<p>반납 확정 시 저장한 예정 수량입니다.</p>{% endif %}
+        <div class="table-responsive">
+            <table class="table table-bordered">
+                <thead>
+                    <tr><th scope="col">품목</th><th scope="col">예정</th><th scope="col">검출</th><th scope="col">대조 결과</th></tr>
+                </thead>
+                <tbody>
+                    {% for row in comparison %}
+                        <tr>
+                            <th scope="row">{{ row.label }}</th>
+                            <td>{{ row.planned }}개</td>
+                            <td>{% if row.actual is not None %}{{ row.actual }}개{% else %}—{% endif %}</td>
+                            <td>{{ row.status }}</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% elif has_expected_quantities %}
+        <p>분석이 완료되면 예정 수량과 대조할 수 있습니다.</p>
+    {% elif not is_checkout %}
+        <p>예정 품목이 아직 등록되지 않았습니다.</p>
+    {% endif %}
+    {% if confirmation %}
+        <p><strong>{{ inspection.get_operation_display }} 확정</strong> · {{ confirmation.confirmed_at|date:"Y-m-d H:i:s" }}</p>
+        {% if can_review_return %}
+            <p>확인자 {{ confirmation.confirmed_by.get_username }} · 확정에 사용한 검수 ID {{ confirmation.inspection_id }}</p>
+        {% endif %}
+    {% else %}
+        <p>{{ inspection.get_operation_display }} 미확정</p>
+        {% if stock_form or can_review_return and comparison and not checkout %}
+            <form method="post" action="{% url 'confirm_return' inspection.pk %}">
+                {% csrf_token %}
+                {% if stock_form %}
+                    <fieldset>
+                        <legend>실물 확인 수량</legend>
+                        <p>검출·태그 수량을 실물과 비교하고 확인한 수량을 입력하세요.</p>
+                        {% for field in stock_form %}
+                            <p>{{ field.label_tag }} {{ field }}</p>
+                        {% endfor %}
+                    </fieldset>
+                {% endif %}
+                <div class="checkbox">
+                    <label><input type="checkbox" name="verified" value="yes" required> 사진과 실물을 확인했습니다.</label>
+                </div>
+                <button type="submit" class="btn btn-primary">{{ inspection.get_operation_display }} 확정</button>
+            </form>
+        {% endif %}
+    {% endif %}
+    {% if inspection.result_image %}
+        <ul>
+            {% for item, count in counts %}<li>{{ item }} {{ count }}개</li>{% endfor %}
+        </ul>
+        <img src="{{ inspection.result_image.url }}" alt="검수 {{ inspection.pk }}의 장비 검출과 VR 태그 결과 이미지" class="img-responsive">
+    {% endif %}
+    <p><a href="{% url 'return-inspection-original' inspection.pk %}">{{ inspection.get_operation_display }} 원본 사진</a></p>
+    {% if perms.blog.change_returninspection %}
+        {% if inspection.review_note %}
+            <p>{{ inspection.review_note|linebreaksbr }}</p>
+        {% endif %}
+        <p><a href="{% url 'admin:blog_returninspection_change' inspection.pk %}">관리자 검수 메모 편집</a></p>
+    {% endif %}
+{% else %}
+    <h2>대여·반납 검수 목록</h2>
+    <ul class="inspection-list">
+        {% for result in results %}
+            <li><a href="{% url 'inspection_result_detail' result.pk %}">대여 {{ result.loan.number }} / 검수 ID {{ result.pk }}</a> · {{ result.get_operation_display }} · {{ result.get_status_display }}</li>
+        {% empty %}
+            <li>등록된 검수 건이 없습니다.</li>
+        {% endfor %}
+    </ul>
+{% endif %}
+<h3>가용 재고</h3>
+<table class="table table-bordered">
+    <thead><tr><th scope="col">품목</th><th scope="col">가용</th><th scope="col">최대</th></tr></thead>
+    <tbody>{% for item in stock %}
+        <tr><th scope="row">{{ item.label }}</th><td>{{ item.available }}개</td><td>{{ item.capacity }}개</td></tr>
+    {% endfor %}</tbody>
+</table>
+{% endblock %}

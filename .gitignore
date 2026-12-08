@@ -3,20 +3,23 @@
 .edge-runtime/
 **/__pycache__/
 *.py[cod]
-PhotoBlogServer/.venv/
-PhotoBlogServer/db.sqlite3
-PhotoBlogServer/.coverage
-PhotoBlogServer/htmlcov/
-PhotoBlogServer/staticfiles/
-PhotoBlogServer/media/images/20*/
-PhotoBlogServer/media/returns/
-PhotoBlogServer/.env
+Service_System/.venv/
+Service_System/db.sqlite3*
+Service_System/.coverage
+Service_System/htmlcov/
+Service_System/staticfiles/
+Service_System/media/images/20*/
+Service_System/media/returns/
+Service_System/.env
+# A process still open at the old path may recreate an empty SQLite file.
+/PhotoBlogServer/db.sqlite3*
+/Edge_System/vr_assets.local.json
 
 # Android Studio
-PhotoViewer/.gradle/
-PhotoViewer/.idea/
-PhotoViewer/**/build/
-PhotoViewer/local.properties
+Client_System/.gradle/
+Client_System/.idea/
+Client_System/**/build/
+Client_System/local.properties
 *.iml
 
 # IDE and OS
@@ -26,7 +29,8 @@ Thumbs.db
 
 
 
-PhotoBlogServer/socket_test/request/
+Service_System/socket_test/request/
+~$*.pptx
 ~$*.docx
 ~WRL*.tmp
 
